@@ -1,0 +1,2954 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Planet Survival — Граф связей и студия баланса</title>
+  <style>
+    :root {
+      --bg: #101318;
+      --bg-panel: #181c23;
+      --bg-card: #20252e;
+      --bg-slot: #13161c;
+      --border: #313846;
+      --border-hi: #4b5568;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #4ade80;
+      --amber: #facc15;
+      --orange: #fb923c;
+      --red: #f87171;
+      --purple: #c084fc;
+      --teal: #2dd4bf;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: var(--bg); color: var(--text);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 13px;
+    }
+
+    #app { display: flex; flex-direction: column; width: 100vw; height: 100vh; }
+    .hidden { display: none !important; }
+
+    /* ===== TOP BAR ===== */
+    .topbar {
+      display: flex; align-items: center; gap: 10px; padding: 8px 14px;
+      background: #14181f; border-bottom: 1px solid var(--border); flex-shrink: 0; z-index: 30;
+    }
+    .brand { display: flex; flex-direction: column; margin-right: 4px; }
+    .brand b { font-size: 13.5px; letter-spacing: 0.5px; color: #f8fafc; }
+    .brand span { font-size: 10.5px; color: var(--muted); }
+
+    .mode-tabs {
+      display: flex; gap: 4px; background: var(--bg-slot); padding: 3px;
+      border-radius: 7px; border: 1px solid var(--border);
+    }
+    .mode-tab {
+      background: transparent; border: 1px solid transparent; color: var(--muted);
+      padding: 6px 11px; border-radius: 5px; cursor: pointer; font-size: 12px; font-weight: 600;
+      transition: all 0.12s; white-space: nowrap;
+    }
+    .mode-tab:hover { color: #fff; background: rgba(255,255,255,0.05); }
+    .mode-tab.active { background: #1e3a5f; border-color: var(--accent); color: #fff; }
+
+    .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 7px; }
+    .btn {
+      background: #252b36; border: 1px solid var(--border); color: var(--text);
+      padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 12px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--accent); color: #fff; background: #2c3545; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: #0369a1; }
+    .btn-green { background: #15803d; border-color: #4ade80; color: #fff; }
+    .btn-green:hover:not(:disabled) { background: #166534; }
+    .btn-danger { background: #7f1d1d; border-color: #ef4444; color: #fecaca; }
+    .btn-danger:hover:not(:disabled) { background: #991b1b; color: #fff; }
+    .btn-sm { padding: 3px 7px; font-size: 11px; }
+
+    .mod-badge {
+      background: rgba(250, 204, 21, 0.16); border: 1px solid var(--amber); color: var(--amber);
+      padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: 700;
+    }
+
+    /* ===== SUBBAR ===== */
+    .subbar {
+      display: flex; align-items: center; gap: 8px; padding: 6px 14px; flex-wrap: wrap;
+      background: #171b22; border-bottom: 1px solid var(--border); flex-shrink: 0; z-index: 25;
+    }
+    .search-wrap { position: relative; width: 225px; }
+    .search-wrap input {
+      width: 100%; background: var(--bg-slot); border: 1px solid var(--border); color: #fff;
+      padding: 5px 24px 5px 9px; border-radius: 5px; font-size: 12px; outline: none;
+    }
+    .search-wrap input:focus { border-color: var(--accent); }
+    .search-clear {
+      position: absolute; right: 5px; top: 50%; transform: translateY(-50%);
+      background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px;
+    }
+    .search-results {
+      position: absolute; top: 100%; left: 0; right: 0; max-height: 290px; overflow-y: auto;
+      background: #1e232c; border: 1px solid var(--accent); border-radius: 6px; margin-top: 3px;
+      z-index: 80; box-shadow: 0 10px 24px rgba(0,0,0,0.75);
+    }
+    .search-hit {
+      display: flex; align-items: center; gap: 7px; padding: 5px 8px; cursor: pointer;
+      border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 12px;
+    }
+    .search-hit:hover { background: #26364a; }
+    .search-hit-ico { width: 18px; height: 18px; flex-shrink: 0; }
+    .search-hit-ico svg { width: 100%; height: 100%; }
+
+    .tier-pills { display: flex; gap: 3px; }
+    .pill {
+      background: var(--bg-slot); border: 1px solid var(--border); color: var(--muted);
+      padding: 3px 7px; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: 700;
+    }
+    .pill.active { background: #223854; border-color: var(--accent); color: #fff; }
+    .chk { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: #cbd5e1; cursor: pointer; user-select: none; }
+    .chk input { accent-color: var(--accent); cursor: pointer; }
+    .sep { width: 1px; height: 20px; background: var(--border); margin: 0 2px; }
+    .zoom-lbl { font-family: monospace; font-size: 11.5px; color: var(--accent); min-width: 42px; text-align: center; }
+
+    /* ===== WORKSPACE ===== */
+    .workspace { flex: 1; display: flex; min-height: 0; position: relative; overflow: hidden; }
+
+    /* ===== GRAPH VIEW ===== */
+    #graph-view {
+      flex: 1; position: relative; overflow: hidden; cursor: grab; user-select: none;
+      background-color: #0e1116;
+      background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+      background-size: 26px 26px;
+    }
+    #graph-view:active { cursor: grabbing; }
+    #graph-stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+    #graph-cols-layer { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; }
+    #graph-edges-svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 2; }
+    #graph-nodes-layer { position: absolute; left: 0; top: 0; z-index: 3; }
+
+    .col-header {
+      position: absolute; top: 10px; padding: 5px 10px; border-radius: 6px;
+      background: rgba(24, 29, 37, 0.92); border: 1px solid var(--border);
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;
+      color: #cbd5e1; text-align: center; white-space: nowrap;
+    }
+    .col-lane {
+      position: absolute; top: 0; border-radius: 10px;
+      background: rgba(255, 255, 255, 0.015); border: 1px dashed rgba(148, 163, 184, 0.1);
+    }
+
+    /* Node Cards */
+    .g-node {
+      position: absolute; width: 206px; min-height: 54px;
+      background: var(--bg-card); border: 1.5px solid var(--border); border-radius: 8px;
+      padding: 6px 8px 6px 10px; display: flex; align-items: center; gap: 8px;
+      cursor: pointer; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+      transition: opacity 0.14s, border-color 0.14s, box-shadow 0.14s;
+    }
+    .g-node:hover { border-color: var(--accent); z-index: 15; }
+    .g-node.selected {
+      border-color: #fff; box-shadow: 0 0 0 2px var(--accent), 0 8px 22px rgba(56, 189, 248, 0.45);
+      z-index: 20;
+    }
+    .g-node.hl-in { border-color: var(--green); box-shadow: 0 0 12px rgba(74, 222, 128, 0.35); z-index: 12; }
+    .g-node.hl-out { border-color: var(--amber); box-shadow: 0 0 12px rgba(250, 204, 21, 0.35); z-index: 12; }
+    .g-node.dimmed { opacity: 0.14; }
+
+    .g-node::before {
+      content: ''; position: absolute; left: 0; top: 5px; bottom: 5px; width: 3.5px; border-radius: 0 3px 3px 0;
+      background: var(--stripe, #64748b);
+    }
+    .g-node.type-item { --stripe: #38bdf8; }
+    .g-node.type-item.is-raw { --stripe: #4ade80; background: #192420; }
+    .g-node.type-structure { --stripe: #fb923c; background: #241e1b; }
+    .g-node.type-upgrade { --stripe: #f59e0b; background: #262118; border-style: dashed; }
+    .g-node.type-research { --stripe: #c084fc; background: #211c2b; width: 224px; }
+
+    .g-node-ico {
+      width: 34px; height: 34px; flex-shrink: 0; border-radius: 6px;
+      background: var(--bg-slot); border: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: center; padding: 3px;
+    }
+    .g-node-ico svg { width: 100%; height: 100%; }
+    .g-node-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .g-node-title {
+      font-size: 11.8px; font-weight: 700; color: #f8fafc; line-height: 1.15;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .g-node-meta { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; font-size: 9.8px; color: var(--muted); }
+
+    .tag { display: inline-block; padding: 1px 4px; border-radius: 3px; font-size: 9.5px; font-weight: 700; background: rgba(148,163,184,0.16); color: #cbd5e1; }
+    .tag-t0 { background: rgba(148,163,184,0.2); color: #cbd5e1; }
+    .tag-t1 { background: rgba(74,222,128,0.18); color: #86efac; }
+    .tag-t2 { background: rgba(56,189,248,0.18); color: #7dd3fc; }
+    .tag-t3 { background: rgba(250,204,21,0.18); color: #fde047; }
+    .tag-t4 { background: rgba(251,146,60,0.22); color: #fdba74; }
+    .tag-t5 { background: rgba(192,132,252,0.22); color: #e9d5ff; }
+    .tag-t6 { background: rgba(244,63,94,0.25); color: #fda4af; }
+    .tag-eu-gen { background: rgba(74,222,128,0.2); color: #4ade80; }
+    .tag-eu-use { background: rgba(251,146,60,0.2); color: #fb923c; }
+
+    .port {
+      position: absolute; width: 8px; height: 8px; border-radius: 50%; top: 50%; transform: translateY(-50%);
+      background: #475569; border: 1.5px solid #0e1116; pointer-events: none;
+    }
+    .port-in { left: -4.5px; }
+    .port-out { right: -4.5px; }
+
+    /* Edges */
+    .g-edge { fill: none; stroke-width: 1.7; opacity: 0.42; pointer-events: stroke; cursor: pointer; transition: opacity 0.14s, stroke-width 0.14s; }
+    .g-edge:hover { opacity: 1 !important; stroke-width: 3.3 !important; }
+    .g-edge.dimmed { opacity: 0.05; pointer-events: none; }
+    .g-edge.hl-in { opacity: 0.96; stroke-width: 2.7; stroke: #4ade80 !important; }
+    .g-edge.hl-out { opacity: 0.96; stroke-width: 2.7; stroke: #facc15 !important; }
+    .g-edge.edge-prereq { stroke-width: 2.3; opacity: 0.65; }
+    .g-edge.edge-unlock { stroke-dasharray: 5 4; }
+    .g-edge.edge-implicit { stroke-dasharray: 3 3; }
+
+    .edge-label-g { pointer-events: none; transition: opacity 0.14s; }
+    .edge-label-g.dimmed { opacity: 0.04; }
+    .edge-label-g.hidden-lbl { display: none; }
+    .edge-label-bg { fill: #0f141c; stroke: #334155; stroke-width: 1; rx: 4; ry: 4; }
+    .edge-label-g.hl-in .edge-label-bg { fill: #0d2b1d; stroke: #4ade80; stroke-width: 1.3; }
+    .edge-label-g.hl-out .edge-label-bg { fill: #2e2409; stroke: #facc15; stroke-width: 1.3; }
+    .edge-label-txt { font-size: 9.8px; font-weight: 700; fill: #e2e8f0; text-anchor: middle; dominant-baseline: central; font-family: monospace; }
+    .edge-label-g.hl-in .edge-label-txt { fill: #86efac; }
+    .edge-label-g.hl-out .edge-label-txt { fill: #fde047; }
+
+    .iso-banner {
+      position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 25;
+      background: rgba(18, 36, 56, 0.95); border: 1.5px solid var(--accent); border-radius: 20px;
+      padding: 6px 14px; display: flex; align-items: center; gap: 10px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.65); font-size: 12px;
+    }
+    .graph-legend {
+      position: absolute; left: 12px; bottom: 12px; z-index: 20;
+      background: rgba(20, 24, 31, 0.92); border: 1px solid var(--border); border-radius: 7px;
+      padding: 6px 10px; display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: #cbd5e1;
+      max-width: calc(100% - 24px);
+    }
+    .leg-item { display: inline-flex; align-items: center; gap: 5px; }
+    .leg-line { width: 16px; height: 3px; border-radius: 2px; display: inline-block; }
+
+    #edge-tooltip {
+      position: fixed; pointer-events: none; z-index: 95;
+      background: rgba(15, 20, 28, 0.96); border: 1px solid var(--accent); border-radius: 6px;
+      padding: 6px 10px; font-size: 11.5px; color: #f8fafc; box-shadow: 0 6px 18px rgba(0,0,0,0.7);
+      max-width: 320px; line-height: 1.4;
+    }
+
+    /* ===== INSPECTOR ===== */
+    #inspector {
+      width: 392px; max-width: 44vw; background: var(--bg-panel); border-left: 1px solid var(--border);
+      display: flex; flex-direction: column; flex-shrink: 0; z-index: 22; overflow: hidden;
+    }
+    .insp-head {
+      display: flex; align-items: center; gap: 10px; padding: 11px 12px;
+      background: #141820; border-bottom: 1px solid var(--border);
+    }
+    .insp-ico {
+      width: 40px; height: 40px; flex-shrink: 0; border-radius: 7px;
+      background: var(--bg-slot); border: 1px solid var(--border); padding: 4px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .insp-ico svg { width: 100%; height: 100%; }
+    .insp-title-col { flex: 1; min-width: 0; }
+    .insp-title { font-size: 14px; font-weight: 700; color: #fff; margin: 0; }
+    .insp-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .insp-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 11px; }
+    .insp-empty { margin: auto; text-align: center; color: var(--muted); padding: 24px; line-height: 1.65; }
+
+    .insp-sec {
+      background: var(--bg-slot); border: 1px solid var(--border); border-radius: 7px; padding: 9px 10px;
+      display: flex; flex-direction: column; gap: 7px;
+    }
+    .insp-sec-title {
+      font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;
+      color: var(--muted); border-bottom: 1px solid rgba(255,255,255,0.06); padding-bottom: 4px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+
+    .chip-list { display: flex; flex-direction: column; gap: 4px; }
+    .link-chip {
+      display: flex; align-items: center; gap: 7px; padding: 4px 7px; border-radius: 5px;
+      background: #1c222d; border: 1px solid #2d3645; cursor: pointer; font-size: 11.8px;
+    }
+    .link-chip:hover { border-color: var(--accent); background: #233042; }
+    .link-chip-ico { width: 18px; height: 18px; flex-shrink: 0; }
+    .link-chip-ico svg { width: 100%; height: 100%; }
+    .link-chip-qty { margin-left: auto; font-family: monospace; font-weight: 700; color: var(--amber); font-size: 11px; }
+
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .field { display: flex; flex-direction: column; gap: 3px; }
+    .field label { font-size: 10.5px; color: var(--muted); }
+    .field input, .field select {
+      background: #101318; border: 1px solid var(--border); color: #fff;
+      padding: 4px 7px; border-radius: 4px; font-size: 12px; width: 100%; outline: none;
+    }
+    .field input:focus, .field select:focus { border-color: var(--accent); }
+    .ing-edit-row { display: flex; align-items: center; gap: 5px; }
+    .ing-edit-row select { flex: 1; background: #101318; border: 1px solid var(--border); color: #fff; padding: 3px 5px; border-radius: 4px; font-size: 11.5px; }
+    .ing-edit-row input { width: 68px; background: #101318; border: 1px solid var(--border); color: #fff; padding: 3px 5px; border-radius: 4px; font-size: 11.5px; }
+
+    /* ===== BALANCE STUDIO ===== */
+    #balance-view { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+    .bal-nav {
+      width: 210px; background: #14181f; border-right: 1px solid var(--border);
+      padding: 10px 8px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; flex-shrink: 0;
+    }
+    .bal-nav-btn {
+      text-align: left; background: transparent; border: 1px solid transparent; color: var(--muted);
+      padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600;
+    }
+    .bal-nav-btn:hover { background: rgba(255,255,255,0.04); color: #fff; }
+    .bal-nav-btn.active { background: #1d324c; border-color: var(--accent); color: #fff; }
+
+    .bal-content { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 15px; }
+    .bal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(335px, 1fr)); gap: 13px; }
+    .bal-card {
+      background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .bal-card h3 {
+      margin: 0; font-size: 13px; color: #f8fafc; border-bottom: 1px solid var(--border); padding-bottom: 6px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .calc-box {
+      background: #121b26; border: 1px solid #2b4563; border-left: 3px solid var(--accent);
+      border-radius: 6px; padding: 9px 11px; font-size: 12px; line-height: 1.55;
+    }
+    .audit-warn { background: rgba(127, 29, 29, 0.3); border: 1px solid #ef4444; border-radius: 6px; padding: 9px 12px; font-size: 12px; color: #fecaca; line-height: 1.5; }
+    .audit-ok { background: rgba(20, 83, 45, 0.3); border: 1px solid #4ade80; border-radius: 6px; padding: 9px 12px; font-size: 12px; color: #bbf7d0; line-height: 1.5; }
+
+    .stat-kpi-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+    .kpi-card { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
+    .kpi-card span { font-size: 11px; color: var(--muted); }
+    .kpi-card b { font-size: 18px; color: var(--accent); font-family: monospace; }
+
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-panel); }
+    table.bal-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    table.bal-table th {
+      position: sticky; top: 0; background: #14181f; color: var(--muted); text-align: left;
+      padding: 7px 8px; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.4px;
+      border-bottom: 1px solid var(--border); white-space: nowrap;
+    }
+    table.bal-table td { padding: 5px 8px; border-bottom: 1px solid rgba(255,255,255,0.05); vertical-align: middle; }
+    table.bal-table tr:hover td { background: rgba(56, 189, 248, 0.06); }
+    table.bal-table input[type=number], table.bal-table input[type=text] {
+      background: #101318; border: 1px solid var(--border); color: #fff; padding: 3px 5px;
+      border-radius: 4px; width: 64px; font-size: 11.5px;
+    }
+
+    .svg-chart { width: 100%; height: 220px; background: #101318; border: 1px solid var(--border); border-radius: 6px; display: block; }
+
+    /* Modal */
+    .modal-ov {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.72); backdrop-filter: blur(4px);
+      display: flex; align-items: center; justify-content: center; z-index: 120;
+    }
+    .modal-box {
+      width: 780px; max-width: 94vw; max-height: 88vh; background: var(--bg-panel);
+      border: 1.5px solid var(--border-hi); border-radius: 10px; display: flex; flex-direction: column;
+      box-shadow: 0 18px 45px rgba(0,0,0,0.8); overflow: hidden;
+    }
+    .modal-hd { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: #14181f; border-bottom: 1px solid var(--border); }
+    .modal-bd { padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; flex: 1; }
+    .code-area {
+      width: 100%; height: 340px; background: #0d1015; border: 1px solid var(--border);
+      color: #a5f3fc; font-family: Consolas, Monaco, monospace; font-size: 11.5px;
+      padding: 10px; border-radius: 6px; resize: vertical; outline: none;
+    }
+    .file-warn {
+      position: fixed; inset: 0; z-index: 999; background: #101318; display: flex;
+      align-items: center; justify-content: center; padding: 24px;
+    }
+    .file-warn-card {
+      max-width: 560px; background: var(--bg-panel); border: 1.5px solid var(--amber);
+      border-radius: 10px; padding: 20px; line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+  <div id="file-warn" class="file-warn hidden">
+    <div class="file-warn-card">
+      <h2 style="margin:0 0 10px;color:#facc15">Откройте страницу через локальный сервер</h2>
+      <p style="margin:0 0 10px">Эта страница напрямую импортирует модули вашей игры (<code>./js/config.js</code>, <code>./js/icons.js</code> и т.д.), чтобы всегда показывать актуальные данные проекта. Браузеры блокируют ES-модули при открытии через <code>file://</code>.</p>
+      <p style="margin:0">Положите <b>balance-visualizer.html</b> рядом с <b>index.html</b> и откройте тем же способом, что и саму игру (например, <b>VS Code Live Server</b> или <code>python -m http.server 8000</code> → <code>http://localhost:8000/balance-visualizer.html</code>).</p>
+    </div>
+  </div>
+
+  <div id="app">
+    <div class="topbar">
+      <div class="brand">
+        <b>PLANET SURVIVAL — GRAPH &amp; BALANCE STUDIO</b>
+        <span>Крафт • Чертежи структур • Дерево исследований • Баланс (live из js/data)</span>
+      </div>
+
+      <div class="mode-tabs" id="mode-tabs">
+        <button class="mode-tab active" data-mode="craft">Крафт предметов</button>
+        <button class="mode-tab" data-mode="structures">Чертежи структур</button>
+        <button class="mode-tab" data-mode="research">Исследования</button>
+        <button class="mode-tab" data-mode="unified">Общий граф</button>
+        <button class="mode-tab" data-mode="balance">Баланс и Аналитика</button>
+      </div>
+
+      <div class="topbar-right">
+        <span class="mod-badge hidden" id="mod-counter">Изменений: 0</span>
+        <button class="btn btn-green" id="btn-apply-code" title="Записать правки прямо в код игры (или скачать .bat-патч)">💾 Применить в код</button>
+        <button class="btn btn-primary" id="btn-export">Экспорт / ModPack</button>
+        <button class="btn btn-danger" id="btn-reset-all" title="Сбросить все правки к исходным файлам игры">Сбросить</button>
+      </div>
+    </div>
+
+    <div class="subbar" id="graph-subbar">
+      <div class="search-wrap">
+        <input type="text" id="graph-search" placeholder="Найти предмет / структуру / чертёж..." autocomplete="off" />
+        <button class="search-clear" id="search-clear">✕</button>
+        <div class="search-results hidden" id="search-results"></div>
+      </div>
+
+      <div class="tier-pills" id="tier-pills">
+        <button class="pill active" data-tier="all">Все</button>
+        <button class="pill" data-tier="0">Т0</button>
+        <button class="pill" data-tier="1">Т1</button>
+        <button class="pill" data-tier="2">Т2</button>
+        <button class="pill" data-tier="3">Т3</button>
+        <button class="pill" data-tier="4">Т4</button>
+        <button class="pill" data-tier="5">Т5</button>
+        <button class="pill" data-tier="6">Т6</button>
+      </div>
+
+      <div class="sep"></div>
+
+      <label class="chk" title="Подсвечивать всю родословную до базового сырья и конечных продуктов">
+        <input type="checkbox" id="chk-deep-trace" checked /> Глубокая цепочка
+      </label>
+      <label class="chk" title="Показывать точные количества на всех нитях сразу">
+        <input type="checkbox" id="chk-all-labels" checked /> Все кол-ва
+      </label>
+      <label class="chk" id="wrap-chk-implicit" title="Показывать готовку на костре, нефтепереработку, очиститель воды и био-камеры">
+        <input type="checkbox" id="chk-implicit" checked /> Готовка/Нефть/Био
+      </label>
+      <label class="chk hidden" id="wrap-chk-res-links" title="Показывать нити ресурсов к исследованиям">
+        <input type="checkbox" id="chk-res-links" checked /> Нити ресурсов
+      </label>
+      <label class="chk hidden" id="wrap-chk-unlock-links" title="Показывать открываемые чертежи и предметы">
+        <input type="checkbox" id="chk-unlock-links" checked /> Открываемые
+      </label>
+      <label class="chk hidden" id="wrap-chk-struct-res" title="Показывать связь структур с исследованиями">
+        <input type="checkbox" id="chk-struct-res" /> Связь с исслед.
+      </label>
+
+      <div class="sep"></div>
+      <button class="btn btn-sm" id="btn-zoom-out">−</button>
+      <span class="zoom-lbl" id="zoom-lbl">100%</span>
+      <button class="btn btn-sm" id="btn-zoom-in">+</button>
+      <button class="btn btn-sm" id="btn-fit" title="Вместить граф в экран (F)">Вместить</button>
+      <button class="btn btn-sm" id="btn-relayout" title="Сбросить ручное расположение нод">Авто-раскладка</button>
+    </div>
+
+    <div class="workspace">
+      <div id="graph-view">
+        <div class="iso-banner hidden" id="iso-banner">
+          <span id="iso-banner-text">Изоляция цепочки</span>
+          <button class="btn btn-sm btn-primary" id="btn-exit-iso">Показать весь граф (Esc)</button>
+        </div>
+
+        <div id="graph-stage">
+          <div id="graph-cols-layer"></div>
+          <svg id="graph-edges-svg">
+            <defs>
+              <marker id="arr-def" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.5L9 5L0 8.5z" fill="#64748b"/></marker>
+              <marker id="arr-in" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.5L9 5L0 8.5z" fill="#4ade80"/></marker>
+              <marker id="arr-out" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.5L9 5L0 8.5z" fill="#facc15"/></marker>
+              <marker id="arr-prereq" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.5L9 5L0 8.5z" fill="#38bdf8"/></marker>
+              <marker id="arr-unlock" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.5L9 5L0 8.5z" fill="#c084fc"/></marker>
+            </defs>
+            <g id="edges-paths-g"></g>
+            <g id="edges-labels-g"></g>
+          </svg>
+          <div id="graph-nodes-layer"></div>
+        </div>
+
+        <div class="graph-legend" id="graph-legend"></div>
+      </div>
+
+      <div id="balance-view" class="hidden">
+        <div class="bal-nav" id="bal-nav">
+          <button class="bal-nav-btn active" data-btab="audit">📊 Аудит баланса</button>
+          <button class="bal-nav-btn" data-btab="player">🧑 Игрок и Выживание</button>
+          <button class="bal-nav-btn" data-btab="science">🔬 Наука 2.0 (Гц / ИИ)</button>
+          <button class="bal-nav-btn" data-btab="energy">⚡ Энергетика EU</button>
+          <button class="bal-nav-btn" data-btab="world">⛏ Добыча, Вода и Среда</button>
+          <button class="bal-nav-btn" data-btab="climate">🌦 Климат и Сезоны (12)</button>
+          <button class="bal-nav-btn" data-btab="biomes" id="nav-biomes-btn">🗺 Биомы</button>
+          <button class="bal-nav-btn" data-btab="flora">🌿 Флора и Фауна</button>
+          <button class="bal-nav-btn" data-btab="tables">📋 Сводные таблицы</button>
+        </div>
+        <div class="bal-content" id="bal-content"></div>
+      </div>
+
+      <aside id="inspector">
+        <div class="insp-head">
+          <div class="insp-ico" id="insp-ico"></div>
+          <div class="insp-title-col">
+            <h3 class="insp-title" id="insp-title">Инспектор ноды</h3>
+            <div class="insp-sub" id="insp-sub">Кликните по любой карточке на графе</div>
+          </div>
+        </div>
+        <div class="insp-body" id="insp-body"></div>
+      </aside>
+    </div>
+  </div>
+
+  <div id="edge-tooltip" class="hidden"></div>
+
+  <div id="apply-modal" class="modal-ov hidden">
+    <div class="modal-box">
+      <div class="modal-hd">
+        <strong>Применить правки баланса в код игры</strong>
+        <button class="btn btn-sm" id="btn-close-apply">✕</button>
+      </div>
+      <div class="modal-bd">
+        <div class="calc-box" id="apply-summary"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-green" id="btn-apply-direct">⚡ Записать прямо в папку проекта</button>
+          <button class="btn btn-primary" id="btn-apply-bat">📦 Скачать apply_balance_patch.bat</button>
+        </div>
+        <div id="apply-status" style="font-size:12px;color:var(--muted);line-height:1.45"></div>
+        <textarea class="code-area" id="apply-preview" style="height:240px" readonly spellcheck="false"></textarea>
+      </div>
+    </div>
+  </div>
+
+  <div id="export-modal" class="modal-ov hidden">
+    <div class="modal-box">
+      <div class="modal-hd">
+        <strong>Экспорт / Импорт настроек баланса</strong>
+        <button class="btn btn-sm" id="btn-close-export">✕</button>
+      </div>
+      <div class="modal-bd">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <label class="chk">Формат:
+            <select id="export-format" style="background:#101318;border:1px solid var(--border);color:#fff;padding:4px 8px;border-radius:4px">
+              <option value="modpack">JS ModPack — REGISTRY.applyModPack(...) (готово к вставке)</option>
+              <option value="diff_json">Только изменения (JSON Diff)</option>
+              <option value="full_json">Полный снимок состояния (JSON для импорта)</option>
+              <option value="file_balance">CONFIG (js/data/balance.js)</option>
+              <option value="file_recipes">RECIPES + FURNACE (js/data/recipes.js)</option>
+              <option value="file_structures">STRUCTURE_DEFS (js/data/structures.js)</option>
+              <option value="file_research">RESEARCH_TREE (js/data/research.js)</option>
+              <option value="file_items">CATALOG (js/data/items.js)</option>
+            </select>
+          </label>
+          <button class="btn btn-primary btn-sm" id="btn-copy-export">Копировать</button>
+          <button class="btn btn-green btn-sm" id="btn-dl-export">Скачать</button>
+          <button class="btn btn-sm" id="btn-import-json" style="margin-left:auto">Импорт JSON</button>
+        </div>
+        <textarea class="code-area" id="export-textarea" spellcheck="false"></textarea>
+        <div style="font-size:11.5px;color:var(--muted)">
+          Правки автоматически сохраняются в <b>localStorage</b>. Формат <b>ModPack</b> напрямую поддерживается методом <code>REGISTRY.applyModPack(...)</code> из <code>js/registry.js</code>.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    if (location.protocol === 'file:') {
+      document.getElementById('file-warn').classList.remove('hidden');
+    }
+  </script>
+
+  <script type="module">
+    import {
+      CONFIG, CATALOG, RECIPES, FURNACE_RECIPES,
+      SEASONS, SKY_TYPES, WIND_LEVELS, STORM_CONFIG,
+      BIOMES, BUSH_SPECIES, CROPS, MUSHROOMS, EXOTIC_PLANTS, CRYSTALS, ANIMALS, MONSTER_TYPES,
+      STRUCTURE_DEFS, BARREL_FUNNEL_UPGRADE, RESEARCH_TREE,
+    } from './js/config.js';
+    import { getIcon } from './js/icons.js';
+    import { COMPUTER_MODULE_ORDER, CPU_SPECS, COOLING_UPGRADES, formatBytes, formatHz } from './js/research.js';
+    import { getDomeUpgradeDef } from './js/structures.js';
+
+    const STORAGE_KEY = 'ps_balance_visualizer_state_v1';
+    const $ = id => document.getElementById(id);
+    const clone = o => JSON.parse(JSON.stringify(o));
+    const fmtNum = v => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return '0';
+      if (Math.abs(n - Math.round(n)) < 0.001) return String(Math.round(n));
+      return Number(n.toFixed(2)).toString();
+    };
+    const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    /* =========================================================================
+       1. INITIALIZE ORIGINAL & LIVE EDITABLE STATE FROM PROJECT FILES
+       ========================================================================= */
+    const EXOTIC_OUT = { cryo_bloom: ['coolant', 1.5], toxo_vine: ['refined_reagent', 1], acid_fern: ['bio_rare', 1], rad_fern: ['bio_exotic', 1] };
+    const CRYSTAL_OUT = { cryo_crystal: ['coolant', 3.0], thermo_crystal: ['sulfur', 4.0], energy_crystal: ['energy_crystal', 1] };
+
+    function buildStructureUpgrades() {
+      const dummyDome = { radius: 4.0, entrances: [Math.PI / 2], sockets: [], roofSolarCount: 0, hasRoofFunnel: false, hasVentilation: false };
+      const upgs = {
+        barrel_funnel: {
+          id: 'barrel_funnel', parentKind: 'wooden_barrel', name: 'Воронка на бочку',
+          iconKey: 's_barrel_funnel', minutes: BARREL_FUNNEL_UPGRADE.minutes,
+          ingredients: clone(BARREL_FUNNEL_UPGRADE.ingredients),
+          desc: 'Собирает чистую дождевую воду в бочку.',
+        },
+      };
+      for (const k of ['add_socket', 'add_entrance', 'roof_solar', 'roof_funnel', 'ventilation']) {
+        const d = getDomeUpgradeDef(dummyDome, k);
+        if (d) {
+          upgs[`dome_${k}`] = {
+            id: `dome_${k}`, parentKind: 'dome', name: `Купол: ${d.name}`,
+            iconKey: d.iconKey, minutes: d.minutes, ingredients: clone(d.ingredients), desc: d.desc,
+          };
+        }
+      }
+      for (const [ck, u] of Object.entries(COOLING_UPGRADES || {})) {
+        upgs[`cool_${ck}`] = { id: `cool_${ck}`, parentKind: 'research_computer', name: `Охлаждение: ${u.name}`, iconKey: ck === 'cryo' ? 'salt' : 's_water_purifier', minutes: 20, ingredients: clone(u.ingredients), desc: u.desc };
+      }
+      return upgs;
+    }
+
+    const ORIGINAL = {
+      CONFIG: clone(CONFIG),
+      SEASONS: clone(SEASONS),
+      SKY_TYPES: clone(SKY_TYPES),
+      WIND_LEVELS: clone(WIND_LEVELS),
+      STORM_CONFIG: clone(STORM_CONFIG),
+      BIOMES: clone(BIOMES),
+      BUSH_SPECIES: clone(BUSH_SPECIES),
+      CROPS: clone(CROPS),
+      MUSHROOMS: clone(MUSHROOMS),
+      EXOTIC_PLANTS: clone(EXOTIC_PLANTS),
+      CRYSTALS: clone(CRYSTALS),
+      ANIMALS: clone(ANIMALS),
+      MONSTER_TYPES: clone(MONSTER_TYPES),
+      CATALOG: clone(CATALOG),
+      RECIPES: clone(RECIPES),
+      FURNACE_RECIPES: clone(FURNACE_RECIPES),
+      STRUCTURE_DEFS: clone(STRUCTURE_DEFS),
+      STRUCTURE_UPGRADES: buildStructureUpgrades(),
+      RESEARCH_TREE: clone(RESEARCH_TREE),
+    };
+
+    let STATE = loadSavedState();
+
+    function loadSavedState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.CATALOG && parsed?.RECIPES && parsed?.CONFIG) {
+            return { ...clone(ORIGINAL), ...parsed };
+          }
+        }
+      } catch (_e) { /* fallback */ }
+      return clone(ORIGINAL);
+    }
+
+    function saveState() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE)); } catch (_e) {}
+      updateModCounter();
+    }
+
+    function countDiffs(a, b) {
+      if (a === b) return 0;
+      if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return 1;
+      if (Array.isArray(a) !== Array.isArray(b)) return 1;
+      let c = 0;
+      const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+      for (const k of keys) c += countDiffs(a[k], b[k]);
+      return c;
+    }
+
+    function updateModCounter() {
+      const n = countDiffs(ORIGINAL, STATE);
+      const el = $('mod-counter');
+      el.textContent = `Изменений: ${n}`;
+      el.classList.toggle('hidden', n === 0);
+    }
+
+    /* =========================================================================
+       2. UI & GRAPH STATE
+       ========================================================================= */
+    const ui = {
+      mode: 'craft',         // craft | structures | research | unified | balance
+      balTab: 'audit',
+      tierFilter: 'all',
+      deepTrace: true,
+      showAllLabels: true,
+      showImplicit: true,
+      showResLinks: true,
+      showUnlockLinks: true,
+      showStructRes: false,
+      selectedId: null,
+      hoveredId: null,
+      isolatedId: null,
+      panX: 40, panY: 40, scale: 0.85,
+      customPos: {},         // { [modeKey]: { [nodeId]: {x, y} } }
+    };
+
+    let currentGraph = { nodes: [], edges: [], nodeMap: new Map(), columns: [] };
+    let nodeEls = new Map();
+    let edgeEls = new Map();
+
+    /* =========================================================================
+       3. HELPERS: TIERS, IMPLICIT PROCESSES, RAW BOM
+       ========================================================================= */
+    const STATION_META = {
+      hand:      { label: 'Руками',          color: '#2dd4bf' },
+      workbench: { label: 'Верстак',         color: '#38bdf8' },
+      furnace:   { label: 'Печь',            color: '#fb923c' },
+      campfire:  { label: 'Костёр/Печь',     color: '#f97316' },
+      processor: { label: 'Переработчик',    color: '#c084fc' },
+      molecular: { label: '3D-принтер',      color: '#f43f5e' },
+      compost:   { label: 'Компост',         color: '#84cc16' },
+      refinery:  { label: 'Нефтеперераб.',   color: '#facc15' },
+      bio:       { label: 'Био/Кристалл',    color: '#4ade80' },
+      purifier:  { label: 'Очиститель',      color: '#60a5fa' },
+    };
+
+    function getResearchById(id) { return STATE.RESEARCH_TREE.find(r => r.id === id) || null; }
+
+    function getItemTier(itemId) {
+      const recs = STATE.RECIPES.filter(r => r.output === itemId);
+      if (recs.length) {
+        let best = 99;
+        for (const r of recs) {
+          if (!r.blueprintId) best = Math.min(best, 0);
+          else { const res = getResearchById(r.blueprintId); best = Math.min(best, res ? res.tier : 1); }
+        }
+        return best === 99 ? 0 : best;
+      }
+      if (STATE.FURNACE_RECIPES.some(f => f.output === itemId)) return 2;
+      if (itemId === 'fuel' || itemId === 'polymer_resin' || itemId === 'crude_oil') return 4;
+      if (itemId === 'coolant' || itemId === 'bio_common' || itemId === 'bio_rare' || itemId === 'bio_exotic') return 4;
+      if (itemId === 'magma_crystal') return 6;
+      if (itemId === 'compost' || itemId === 'spoiled_food') return 1;
+      if (itemId === 'salt') return 3;
+      return 0;
+    }
+
+    function getStructTier(st) {
+      if (!st.blueprintId) return st.kind === 'sleeping_bag' ? 2 : 0;
+      const res = getResearchById(st.blueprintId);
+      return res ? res.tier : 1;
+    }
+
+    function getImplicitProcesses() {
+      const list = [];
+      for (const it of Object.values(STATE.CATALOG)) {
+        if (it.cookTo && STATE.CATALOG[it.cookTo] && it.id !== 'mushroom') {
+          list.push({ id: `imp_cook_${it.id}`, output: it.cookTo, amount: it.cookYieldRatio ?? 0.9, gameMinutes: 20, station: 'campfire', ingredients: { [it.id]: 1.0 }, implicit: true });
+        }
+      }
+      list.push({ id: 'imp_oil_fuel', output: 'fuel', amount: 0.75, gameMinutes: 15, station: 'refinery', ingredients: { crude_oil: 1.0 }, implicit: true });
+      list.push({ id: 'imp_oil_poly', output: 'polymer_resin', amount: 0.35, gameMinutes: 15, station: 'refinery', ingredients: { crude_oil: 1.0 }, implicit: true });
+      if (STATE.CATALOG.compost && STATE.CATALOG.spoiled_food) list.push({ id: 'imp_compost', output: 'compost', amount: 1.2, gameMinutes: 120, station: 'compost', ingredients: { spoiled_food: 1.0, leaves: 0.5 }, implicit: true });
+      for (const [k, ex] of Object.entries(STATE.EXOTIC_PLANTS)) {
+        const out = EXOTIC_OUT[k];
+        if (out) list.push({ id: `imp_exo_${k}`, output: out[0], amount: out[1], gameMinutes: ex.growHours * 60, station: 'bio', ingredients: { slime: 1.0 }, implicit: true, labelHint: ex.name });
+      }
+      for (const [k, cr] of Object.entries(STATE.CRYSTALS)) {
+        const out = CRYSTAL_OUT[k];
+        if (out && out[0] !== cr.feedItem) {
+          list.push({ id: `imp_cry_${k}`, output: out[0], amount: out[1], gameMinutes: cr.growHours * 60, station: 'bio', ingredients: { [cr.feedItem]: 1.0 }, implicit: true, labelHint: cr.name });
+        }
+      }
+      return list;
+    }
+
+    function getPrimaryRecipeForItem(itemId) {
+      const recs = STATE.RECIPES.filter(r => r.output === itemId && !r.overridesId);
+      if (recs.length) return recs[0];
+      const furn = STATE.FURNACE_RECIPES.find(f => f.output === itemId);
+      if (furn) return { output: furn.output, amount: furn.amount || 1, gameMinutes: furn.gameMinutes || 25, ingredients: { [furn.input]: furn.orePerIngot || 1.5, coal: furn.coalPerIngot || 0.5 }, station: 'furnace' };
+      const imp = getImplicitProcesses().find(p => p.output === itemId && (p.station === 'campfire' || p.station === 'refinery'));
+      return imp || null;
+    }
+
+    function computeRawBOM(entityType, entityId) {
+      const raw = {};
+      let totalMinutes = 0;
+
+      const addRaw = (id, amt) => { raw[id] = Number(((raw[id] || 0) + amt).toFixed(4)); };
+
+      const expandItem = (id, qty, visited) => {
+        if (visited.has(id)) { addRaw(id, qty); return; }
+        const rec = getPrimaryRecipeForItem(id);
+        if (!rec) { addRaw(id, qty); return; }
+        const batches = qty / (rec.amount || 1);
+        totalMinutes += (rec.gameMinutes || 0) * batches;
+        const nextV = new Set(visited); nextV.add(id);
+        for (const [ingId, ingAmt] of Object.entries(rec.ingredients || {})) {
+          expandItem(ingId, ingAmt * batches, nextV);
+        }
+      };
+
+      if (entityType === 'item') {
+        expandItem(entityId, 1, new Set());
+      } else if (entityType === 'structure') {
+        const st = STATE.STRUCTURE_DEFS[entityId];
+        if (st) {
+          totalMinutes += st.buildMinutes || 0;
+          for (const step of (st.steps || [])) expandItem(step.id, step.amount, new Set());
+        }
+      } else if (entityType === 'upgrade') {
+        const u = STATE.STRUCTURE_UPGRADES[entityId];
+        if (u) {
+          totalMinutes += u.minutes || 0;
+          for (const [id, amt] of Object.entries(u.ingredients || {})) expandItem(id, amt, new Set());
+        }
+      } else if (entityType === 'research') {
+        const r = getResearchById(entityId);
+        if (r) {
+          totalMinutes += (r.gameHours || 0) * 60;
+          for (const [id, amt] of Object.entries(r.cost || {})) expandItem(id, amt, new Set());
+        }
+      }
+
+      return { raw, totalMinutes: Math.round(totalMinutes) };
+    }
+
+    function getStructEuTag(st) {
+      const E = STATE.CONFIG.ENERGY;
+      if (st.kind === 'solar_panel') return { text: `+${E.SOLAR_PANEL_MAX_EU} EU/с`, cls: 'tag-eu-gen' };
+      if (st.kind === 'coal_generator') return { text: `+${E.COAL_GEN_OUTPUT_EU} EU/с`, cls: 'tag-eu-gen' };
+      if (st.kind === 'super_solar') return { text: '+90 EU/с', cls: 'tag-eu-gen' };
+      if (st.kind === 'crystal_generator') return { text: `+${st.outputEu || 180} EU/с`, cls: 'tag-eu-gen' };
+      if (st.kind === 'magma_generator') return { text: `+${st.outputEu || 650} EU/с`, cls: 'tag-eu-gen' };
+      if (st.kind === 'battery') return { text: `${E.BATTERY_CAPACITY_EU} EU`, cls: 'tag-eu-gen' };
+      const consMap = {
+        electric_lamp: E.LAMP_CONSUME_EU, uv_lamp: E.UV_LAMP_CONSUME_EU, fridge: E.FRIDGE_CONSUME_EU, freezer: 12,
+        auto_drill: E.DRILL_CONSUME_EU, deep_drill: 90, offshore_pump: E.OFFSHORE_PUMP_EU, water_purifier: E.WATER_PURIFIER_EU,
+        pumpjack: E.PUMPJACK_EU, oil_refinery: E.OIL_REFINERY_EU, decon_station: 18, bio_extractor: 20,
+        cryo_vault: 12, env_vault: 16, research_computer: 10, server_rack: 2, ai_core: 60,
+        processor_station: 25, super_processor: 60, molecular_assembler: 80, cargo_drone_pad: 25, storm_shield: 45,
+        hydroponic_box: 14, bio_container: 16, crystal_chamber: 30, weapon_bench: 15, auto_doc: 35, quantum_beacon: 150,
+      };
+      if (consMap[st.kind]) return { text: `-${consMap[st.kind]} EU/с`, cls: 'tag-eu-use' };
+      return null;
+    }
+
+    /* =========================================================================
+       4. GRAPH BUILDERS (craft | structures | research | unified + isolation)
+       ========================================================================= */
+    function makeItemNode(id, rawFlag = false) {
+      const it = STATE.CATALOG[id];
+      if (!it) return null;
+      const tier = getItemTier(id);
+      const rec = STATE.RECIPES.find(r => r.output === id && !r.overridesId);
+      const furn = STATE.FURNACE_RECIPES.find(f => f.output === id);
+      const stMeta = rec ? STATION_META[rec.station] : furn ? STATION_META.furnace : null;
+      const timeTxt = rec ? `${rec.gameMinutes}м` : furn ? `${furn.gameMinutes}м` : '';
+      const outBadge = rec && rec.amount !== 1 ? `×${rec.amount}` : '';
+      return {
+        id: `item:${id}`, entityType: 'item', entityId: id,
+        title: it.name, iconKey: it.iconKey, tier, isRaw: rawFlag,
+        metaTags: [
+          { text: `Т${tier}`, cls: `tag-t${tier}` },
+          ...(stMeta ? [{ text: `${stMeta.label}${timeTxt ? ' ' + timeTxt : ''}`, cls: '' }] : [{ text: 'Сырьё', cls: 'tag-t1' }]),
+          ...(outBadge ? [{ text: outBadge, cls: 'tag-t3' }] : []),
+        ],
+      };
+    }
+
+    function makeStructNode(kind) {
+      const st = STATE.STRUCTURE_DEFS[kind];
+      if (!st) return null;
+      const tier = getStructTier(st);
+      const euTag = getStructEuTag(st);
+      return {
+        id: `struct:${kind}`, entityType: 'structure', entityId: kind,
+        title: st.name, iconKey: st.iconKey, tier,
+        metaTags: [
+          { text: `Т${tier}`, cls: `tag-t${tier}` },
+          { text: `${st.buildMinutes || 0}м`, cls: '' },
+          ...(euTag ? [euTag] : []),
+        ],
+      };
+    }
+
+    function makeUpgradeNode(upgId) {
+      const u = STATE.STRUCTURE_UPGRADES[upgId];
+      if (!u) return null;
+      const parent = STATE.STRUCTURE_DEFS[u.parentKind];
+      const tier = parent ? getStructTier(parent) : 1;
+      return {
+        id: `upg:${upgId}`, entityType: 'upgrade', entityId: upgId,
+        title: u.name, iconKey: u.iconKey, tier,
+        metaTags: [{ text: `Т${tier}`, cls: `tag-t${tier}` }, { text: `Апгрейд ${u.minutes}м`, cls: '' }],
+      };
+    }
+
+    function makeResearchNode(res) {
+      const bytes = res.bytes || Math.round((res.gameHours || 1) * 60);
+      const minHz = res.minHz || 1;
+      const tbl = res.requiresAiCore || res.tableLevel >= 4 ? 'ИИ-Ядро' : res.tableLevel >= 3 ? 'ПК' : 'Стол 1 Гц';
+      return {
+        id: `res:${res.id}`, entityType: 'research', entityId: res.id,
+        title: res.name, iconKey: res.iconKey || 's_research_table', tier: res.tier,
+        branch: res.branch || res.id, tableLevel: res.tableLevel || 1, requiresAiCore: Boolean(res.requiresAiCore),
+        metaTags: [
+          { text: `Т${res.tier}`, cls: `tag-t${res.tier}` },
+          { text: formatBytes(bytes), cls: 'tag-t3' },
+          ...(minHz > 1 ? [{ text: `≥${formatHz(minHz)}`, cls: '' }] : []),
+          { text: tbl, cls: res.requiresAiCore ? 'tag-t6' : '' },
+        ],
+      };
+    }
+
+    function buildFullGraph(mode) {
+      const nodeMap = new Map();
+      const edges = [];
+      let eSeq = 1;
+
+      const addNode = n => { if (n && !nodeMap.has(n.id)) nodeMap.set(n.id, n); return n; };
+      const addEdge = (from, to, opts) => {
+        if (!nodeMap.has(from) || !nodeMap.has(to) || from === to) return;
+        edges.push({ id: `e${eSeq++}`, from, to, ...opts });
+      };
+
+      const itemUnit = id => STATE.CATALOG[id]?.unit || '';
+      const qtyLbl = (id, amt) => `${fmtNum(amt)} ${itemUnit(id)}`.trim();
+
+      // Determine produced items
+      const producedSet = new Set();
+      for (const r of STATE.RECIPES) producedSet.add(r.output);
+      for (const f of STATE.FURNACE_RECIPES) producedSet.add(f.output);
+      if (ui.showImplicit) for (const p of getImplicitProcesses()) producedSet.add(p.output);
+
+      const addCraftEdges = () => {
+        const seenRecipePair = new Set();
+        for (const r of STATE.RECIPES) {
+          if (r.overridesId) continue; // workbench speed override has identical ingredients
+          const stMeta = STATION_META[r.station] || STATION_META.hand;
+          for (const [ingId, amt] of Object.entries(r.ingredients || {})) {
+            const pk = `${ingId}->${r.output}:${r.id}`;
+            if (seenRecipePair.has(pk)) continue;
+            seenRecipePair.add(pk);
+            addNode(makeItemNode(ingId, !producedSet.has(ingId)));
+            addNode(makeItemNode(r.output, false));
+            addEdge(`item:${ingId}`, `item:${r.output}`, {
+              qty: amt, unit: itemUnit(ingId), label: qtyLbl(ingId, amt),
+              kind: 'craft', color: stMeta.color, station: stMeta.label,
+              detail: `${stMeta.label} • ${r.gameMinutes} мин → выход: ${r.amount} ${itemUnit(r.output)}`,
+            });
+          }
+        }
+        for (const f of STATE.FURNACE_RECIPES) {
+          const ings = { [f.input]: f.orePerIngot || 1.5, coal: f.coalPerIngot || 0.5 };
+          for (const [ingId, amt] of Object.entries(ings)) {
+            addNode(makeItemNode(ingId, !producedSet.has(ingId)));
+            addNode(makeItemNode(f.output, false));
+            addEdge(`item:${ingId}`, `item:${f.output}`, {
+              qty: amt, unit: itemUnit(ingId), label: qtyLbl(ingId, amt),
+              kind: 'smelt', color: STATION_META.furnace.color, station: 'Печь',
+              detail: `Глиняная печь • ${f.gameMinutes} мин → выход: ${f.amount} кг`,
+            });
+          }
+        }
+        if (ui.showImplicit) {
+          for (const p of getImplicitProcesses()) {
+            const stMeta = STATION_META[p.station] || STATION_META.bio;
+            for (const [ingId, amt] of Object.entries(p.ingredients || {})) {
+              addNode(makeItemNode(ingId, !producedSet.has(ingId)));
+              addNode(makeItemNode(p.output, false));
+              addEdge(`item:${ingId}`, `item:${p.output}`, {
+                qty: amt, unit: itemUnit(ingId), label: qtyLbl(ingId, amt),
+                kind: 'implicit', color: stMeta.color, station: stMeta.label,
+                detail: `${stMeta.label}${p.labelHint ? ' (' + p.labelHint + ')' : ''} → выход: ${p.amount} ${itemUnit(p.output)}`,
+              });
+            }
+          }
+        }
+      };
+
+      const addStructureEdges = (includeResLink) => {
+        for (const st of Object.values(STATE.STRUCTURE_DEFS)) {
+          addNode(makeStructNode(st.kind));
+          for (const step of (st.steps || [])) {
+            addNode(makeItemNode(step.id, !producedSet.has(step.id)));
+            addEdge(`item:${step.id}`, `struct:${st.kind}`, {
+              qty: step.amount, unit: itemUnit(step.id), label: qtyLbl(step.id, step.amount),
+              kind: 'build', color: '#fb923c', station: 'Стройка',
+              detail: `Строительство «${st.name}» (${st.buildMinutes || 0} мин)`,
+            });
+          }
+          if (includeResLink && st.blueprintId) {
+            const res = getResearchById(st.blueprintId);
+            if (res) {
+              addNode(makeResearchNode(res));
+              addEdge(`res:${res.id}`, `struct:${st.kind}`, {
+                qty: 0, unit: '', label: 'чертёж', kind: 'unlock', color: '#c084fc', station: 'Исследование',
+                detail: `Открывается исследованием «${res.name}» (Т${res.tier})`,
+              });
+            }
+          }
+        }
+        for (const u of Object.values(STATE.STRUCTURE_UPGRADES)) {
+          addNode(makeUpgradeNode(u.id));
+          for (const [ingId, amt] of Object.entries(u.ingredients || {})) {
+            addNode(makeItemNode(ingId, !producedSet.has(ingId)));
+            addEdge(`item:${ingId}`, `upg:${u.id}`, {
+              qty: amt, unit: itemUnit(ingId), label: qtyLbl(ingId, amt),
+              kind: 'build', color: '#f59e0b', station: 'Апгрейд',
+              detail: `Улучшение «${u.name}» (${u.minutes} мин)`,
+            });
+          }
+          if (nodeMap.has(`struct:${u.parentKind}`)) {
+            addEdge(`struct:${u.parentKind}`, `upg:${u.id}`, {
+              qty: 0, unit: '', label: 'модуль', kind: 'unlock', color: '#fbbf24', station: 'Апгрейд',
+              detail: `Устанавливается на «${STATE.STRUCTURE_DEFS[u.parentKind]?.name}»`,
+            });
+          }
+        }
+      };
+
+      const addResearchEdges = (includeResources, includeUnlocks) => {
+        for (const res of STATE.RESEARCH_TREE) addNode(makeResearchNode(res));
+
+        for (const res of STATE.RESEARCH_TREE) {
+          for (const preId of (res.prereqs || [])) {
+            if (nodeMap.has(`res:${preId}`)) {
+              addEdge(`res:${preId}`, `res:${res.id}`, {
+                qty: 0, unit: '', label: '', kind: 'prereq', color: '#38bdf8', station: 'Пререквизит',
+                detail: `Требуется изучить «${getResearchById(preId)?.name}»`,
+              });
+            }
+          }
+          if (includeResources) {
+            for (const [ingId, amt] of Object.entries(res.cost || {})) {
+              addNode(makeItemNode(ingId, !producedSet.has(ingId)));
+              addEdge(`item:${ingId}`, `res:${res.id}`, {
+                qty: amt, unit: itemUnit(ingId), label: qtyLbl(ingId, amt),
+                kind: 'res_cost', color: '#4ade80', station: 'Стоимость',
+                detail: `Затраты на исследование «${res.name}» (${res.gameHours} ч)`,
+              });
+            }
+            if (res.requiredModule && STATE.CATALOG[res.requiredModule]) {
+              addNode(makeItemNode(res.requiredModule, false));
+              addEdge(`item:${res.requiredModule}`, `res:${res.id}`, {
+                qty: 1, unit: 'шт', label: 'модуль ПК', kind: 'res_cost', color: '#e879f9', station: 'Модуль ПК',
+                detail: `Требуется установленный модуль Компьютера: «${STATE.CATALOG[res.requiredModule].name}»`,
+              });
+            }
+          }
+          if (includeUnlocks) {
+            for (const r of STATE.RECIPES) {
+              if (r.blueprintId === res.id && !r.overridesId) {
+                addNode(makeItemNode(r.output, false));
+                addEdge(`res:${res.id}`, `item:${r.output}`, {
+                  qty: 0, unit: '', label: 'рецепт', kind: 'unlock', color: '#c084fc', station: 'Открывает',
+                  detail: `Открывает крафт предмета «${STATE.CATALOG[r.output]?.name}»`,
+                });
+              }
+            }
+            for (const st of Object.values(STATE.STRUCTURE_DEFS)) {
+              if (st.blueprintId === res.id) {
+                addNode(makeStructNode(st.kind));
+                addEdge(`res:${res.id}`, `struct:${st.kind}`, {
+                  qty: 0, unit: '', label: 'чертёж', kind: 'unlock', color: '#fb923c', station: 'Открывает',
+                  detail: `Открывает постройку «${st.name}»`,
+                });
+              }
+            }
+          }
+        }
+      };
+
+      if (mode === 'craft') {
+        for (const id of Object.keys(STATE.CATALOG)) addNode(makeItemNode(id, !producedSet.has(id)));
+        addCraftEdges();
+      } else if (mode === 'structures') {
+        addStructureEdges(ui.showStructRes);
+      } else if (mode === 'research') {
+        addResearchEdges(ui.showResLinks, ui.showUnlockLinks);
+      } else if (mode === 'unified') {
+        for (const id of Object.keys(STATE.CATALOG)) addNode(makeItemNode(id, !producedSet.has(id)));
+        addCraftEdges();
+        addStructureEdges(true);
+        addResearchEdges(true, true);
+      }
+
+      return { nodes: [...nodeMap.values()], edges, nodeMap };
+    }
+
+    function applyFiltersAndIsolation(rawGraph) {
+      let nodes = rawGraph.nodes;
+      let edges = rawGraph.edges;
+
+      // Isolation subgraph (ancestors + descendants of isolatedId)
+      if (ui.isolatedId && rawGraph.nodeMap.has(ui.isolatedId)) {
+        const keep = new Set([ui.isolatedId]);
+        const bfs = (dir) => {
+          const q = [ui.isolatedId];
+          while (q.length) {
+            const cur = q.shift();
+            for (const e of edges) {
+              const nb = dir === 'in' ? (e.to === cur ? e.from : null) : (e.from === cur ? e.to : null);
+              if (nb && !keep.has(nb)) { keep.add(nb); q.push(nb); }
+            }
+          }
+        };
+        bfs('in'); bfs('out');
+        nodes = nodes.filter(n => keep.has(n.id));
+        edges = edges.filter(e => keep.has(e.from) && keep.has(e.to));
+      } else if (ui.tierFilter !== 'all') {
+        const t = Number(ui.tierFilter);
+        const core = new Set(nodes.filter(n => n.tier === t).map(n => n.id));
+        const keep = new Set(core);
+        // Include direct dependencies of filtered tier nodes so threads remain visible!
+        for (const e of edges) {
+          if (core.has(e.to)) keep.add(e.from);
+          if (core.has(e.from) && (e.kind === 'unlock' || e.kind === 'prereq')) keep.add(e.to);
+        }
+        nodes = nodes.filter(n => keep.has(n.id));
+        edges = edges.filter(e => keep.has(e.from) && keep.has(e.to));
+      }
+
+      const nodeMap = new Map(nodes.map(n => [n.id, n]));
+      return { nodes, edges, nodeMap };
+    }
+
+    /* =========================================================================
+       5. LAYERED TOPOLOGICAL LAYOUT (Minimizes wire crossings)
+       ========================================================================= */
+    function layoutGraph(graph) {
+      const { nodes, edges, nodeMap } = graph;
+      const inMap = new Map(), outMap = new Map();
+      for (const n of nodes) { inMap.set(n.id, []); outMap.set(n.id, []); }
+      for (const e of edges) { inMap.get(e.to)?.push(e.from); outMap.get(e.from)?.push(e.to); }
+
+      const colTitles = new Map();
+
+      if (ui.mode === 'research' && !ui.isolatedId) {
+        for (const n of nodes) {
+          if (n.entityType === 'item') { n.col = 0; colTitles.set(0, 'Ресурсы'); }
+          else if (n.entityType === 'research') {
+            if (n.requiresAiCore || n.tableLevel >= 4) { n.col = 7; colTitles.set(7, 'ИИ-Ядро (Авто)'); }
+            else if (n.tier <= 2) { n.col = n.tier; colTitles.set(n.tier, `Стол Т${n.tier} (1 Гц)`); }
+            else { const c = Math.min(6, n.tier); n.col = c; colTitles.set(c, `ПК Тир ${n.tier}`); }
+          } else {
+            n.col = 8; colTitles.set(8, 'Открываемые чертежи');
+          }
+        }
+      } else if (ui.mode === 'structures' && !ui.isolatedId) {
+        for (const n of nodes) {
+          if (n.entityType === 'item') { n.col = 0; colTitles.set(0, 'Стройматериалы'); }
+          else if (n.entityType === 'research') { n.col = 1; colTitles.set(1, 'Исследования'); }
+          else if (n.entityType === 'upgrade') { n.col = 8; colTitles.set(8, 'Апгрейды'); }
+          else {
+            const off = ui.showStructRes ? 2 : 1;
+            n.col = off + Math.min(6, n.tier);
+            colTitles.set(n.col, `Структуры Т${n.tier}`);
+          }
+        }
+      } else {
+        // Longest-path DAG depth with cycle protection
+        const depthMemo = new Map();
+        const getDepth = (id, stack) => {
+          if (depthMemo.has(id)) return depthMemo.get(id);
+          if (stack.has(id)) return 0;
+          const nextS = new Set(stack); nextS.add(id);
+          let best = 0;
+          for (const prevId of (inMap.get(id) || [])) {
+            best = Math.max(best, getDepth(prevId, nextS) + 1);
+          }
+          depthMemo.set(id, best);
+          return best;
+        };
+        for (const n of nodes) {
+          n.col = Math.min(8, getDepth(n.id, new Set()));
+          if (!colTitles.has(n.col)) {
+            colTitles.set(n.col, n.col === 0 ? 'Сырьё и базовые ресурсы' : `Ступень ${n.col}`);
+          }
+        }
+      }
+
+      // Group into columns & compact empty indices
+      const rawCols = [...new Set(nodes.map(n => n.col))].sort((a, b) => a - b);
+      const colGroups = rawCols.map(c => ({
+        origCol: c,
+        title: colTitles.get(c) || `Колонка ${c}`,
+        nodes: nodes.filter(n => n.col === c),
+      }));
+
+      // Initial sort within each column
+      const branchOrder = ['tools', 'hunting', 'weapons', 'storage', 'farming', 'shelters', 'armor', 'stations', 'sensors', 'energy', 'dome', 'automation', 'compute', 'industry', 'auto_ai', 'ai_tech', 'ai_suits', 'ai_log', 'ai_ind', 'ai_dome', 'finale'];
+      for (const cg of colGroups) {
+        cg.nodes.sort((a, b) => {
+          if (a.branch && b.branch && a.branch !== b.branch) {
+            return (branchOrder.indexOf(a.branch) + 99) - (branchOrder.indexOf(b.branch) + 99);
+          }
+          return (a.tier - b.tier) || ((outMap.get(b.id)?.length || 0) - (outMap.get(a.id)?.length || 0)) || a.title.localeCompare(b.title, 'ru');
+        });
+      }
+
+      // Barycenter crossing reduction (2 sweeps)
+      const orderIdx = new Map();
+      const refreshOrder = () => {
+        for (const cg of colGroups) cg.nodes.forEach((n, idx) => orderIdx.set(n.id, idx));
+      };
+      refreshOrder();
+      for (let pass = 0; pass < 2; pass++) {
+        for (let ci = 1; ci < colGroups.length; ci++) {
+          colGroups[ci].nodes.sort((a, b) => {
+            const avg = id => {
+              const ins = (inMap.get(id) || []).filter(p => orderIdx.has(p));
+              return ins.length ? ins.reduce((s, p) => s + orderIdx.get(p), 0) / ins.length : 9999;
+            };
+            return avg(a.id) - avg(b.id);
+          });
+          refreshOrder();
+        }
+        for (let ci = colGroups.length - 2; ci >= 0; ci--) {
+          colGroups[ci].nodes.sort((a, b) => {
+            const avg = id => {
+              const outs = (outMap.get(id) || []).filter(p => orderIdx.has(p));
+              return outs.length ? outs.reduce((s, p) => s + orderIdx.get(p), 0) / outs.length : 9999;
+            };
+            return avg(a.id) - avg(b.id);
+          });
+          refreshOrder();
+        }
+      }
+
+      // Assign coordinates (respecting manual user drag overrides)
+      const modeKey = ui.isolatedId ? `iso:${ui.isolatedId}` : ui.mode;
+      const savedPos = ui.customPos[modeKey] || {};
+      const COL_W = 224, COL_GAP = 148, ROW_H = 58, ROW_GAP = 18, TOP_PAD = 56;
+      const columnsMeta = [];
+
+      colGroups.forEach((cg, ci) => {
+        const colX = 30 + ci * (COL_W + COL_GAP);
+        let curY = TOP_PAD;
+        cg.nodes.forEach(n => {
+          n.w = n.entityType === 'research' ? 224 : 206;
+          n.h = ROW_H;
+          if (savedPos[n.id]) {
+            n.x = savedPos[n.id].x;
+            n.y = savedPos[n.id].y;
+          } else {
+            n.x = colX;
+            n.y = curY;
+          }
+          // Slightly more spacing for nodes with many incoming edges so labels never collide
+          const extraGap = Math.min(26, Math.max(0, ((inMap.get(n.id)?.length || 1) - 3) * 5));
+          curY += ROW_H + ROW_GAP + extraGap;
+        });
+        columnsMeta.push({ x: colX - 10, w: COL_W + 20, h: Math.max(220, curY + 20), title: `${cg.title} (${cg.nodes.length})` });
+      });
+
+      graph.columns = columnsMeta;
+      return graph;
+    }
+
+    /* =========================================================================
+       6. GRAPH RENDERING, EDGE ROUTING, HIGHLIGHTING & INTERACTION
+       ========================================================================= */
+    function computeEdgeGeometry(e, inSlotsByTarget, outSlotsBySource) {
+      const fromN = currentGraph.nodeMap.get(e.from);
+      const toN = currentGraph.nodeMap.get(e.to);
+      if (!fromN || !toN) return null;
+
+      const outList = outSlotsBySource.get(e.from) || [e.id];
+      const inList = inSlotsByTarget.get(e.to) || [e.id];
+      const oIdx = outList.indexOf(e.id), iIdx = inList.indexOf(e.id);
+      const oFrac = outList.length > 1 ? 0.22 + (oIdx / (outList.length - 1)) * 0.56 : 0.5;
+      const iFrac = inList.length > 1 ? 0.16 + (iIdx / (inList.length - 1)) * 0.68 : 0.5;
+
+      const x1 = fromN.x + fromN.w, y1 = fromN.y + fromN.h * oFrac;
+      const x2 = toN.x, y2 = toN.y + toN.h * iFrac;
+      const dx = Math.max(48, Math.abs(x2 - x1) * 0.46);
+      const cx1 = x1 + dx, cy1 = y1, cx2 = x2 - dx, cy2 = y2;
+      const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${cx1.toFixed(1)} ${cy1.toFixed(1)}, ${cx2.toFixed(1)} ${cy2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+
+      // Place quantity label at t = 0.76 (close to staggered target port so labels don't overlap!)
+      const t = 0.76, mt = 1 - t;
+      const lx = mt*mt*mt*x1 + 3*mt*mt*t*cx1 + 3*mt*t*t*cx2 + t*t*t*x2;
+      const ly = mt*mt*mt*y1 + 3*mt*mt*t*cy1 + 3*mt*t*t*cy2 + t*t*t*y2;
+      return { d, lx, ly };
+    }
+
+    function buildSlotIndexes() {
+      const inSlots = new Map(), outSlots = new Map();
+      for (const e of currentGraph.edges) {
+        if (!inSlots.has(e.to)) inSlots.set(e.to, []);
+        if (!outSlots.has(e.from)) outSlots.set(e.from, []);
+        inSlots.get(e.to).push(e.id);
+        outSlots.get(e.from).push(e.id);
+      }
+      // Sort slot order by opposite node Y to avoid local twists
+      for (const [toId, arr] of inSlots.entries()) {
+        arr.sort((a, b) => {
+          const ea = currentGraph.edges.find(x => x.id === a), eb = currentGraph.edges.find(x => x.id === b);
+          return (currentGraph.nodeMap.get(ea.from)?.y || 0) - (currentGraph.nodeMap.get(eb.from)?.y || 0);
+        });
+      }
+      for (const [frId, arr] of outSlots.entries()) {
+        arr.sort((a, b) => {
+          const ea = currentGraph.edges.find(x => x.id === a), eb = currentGraph.edges.find(x => x.id === b);
+          return (currentGraph.nodeMap.get(ea.to)?.y || 0) - (currentGraph.nodeMap.get(eb.to)?.y || 0);
+        });
+      }
+      return { inSlots, outSlots };
+    }
+
+    let cachedSlots = { inSlots: new Map(), outSlots: new Map() };
+
+    function renderGraph(autoFit = false) {
+      if (ui.mode === 'balance') return;
+
+      const full = buildFullGraph(ui.mode);
+      currentGraph = layoutGraph(applyFiltersAndIsolation(full));
+      cachedSlots = buildSlotIndexes();
+
+      // Update isolation banner
+      const isoEl = $('iso-banner');
+      if (ui.isolatedId && full.nodeMap.has(ui.isolatedId)) {
+        const isoN = full.nodeMap.get(ui.isolatedId);
+        $('iso-banner-text').innerHTML = `Изолирована цепочка: <b>${esc(isoN.title)}</b> (${currentGraph.nodes.length} нод, ${currentGraph.edges.length} связей)`;
+        isoEl.classList.remove('hidden');
+      } else {
+        isoEl.classList.add('hidden');
+      }
+
+      // Render column headers & lanes
+      const colsLayer = $('graph-cols-layer');
+      colsLayer.innerHTML = '';
+      for (const c of currentGraph.columns) {
+        const lane = document.createElement('div');
+        lane.className = 'col-lane';
+        lane.style.left = `${c.x}px`; lane.style.width = `${c.w}px`; lane.style.height = `${c.h}px`;
+        colsLayer.appendChild(lane);
+
+        const hd = document.createElement('div');
+        hd.className = 'col-header';
+        hd.style.left = `${c.x + 8}px`; hd.style.width = `${c.w - 16}px`;
+        hd.textContent = c.title;
+        colsLayer.appendChild(hd);
+      }
+
+      // Render nodes
+      const nodesLayer = $('graph-nodes-layer');
+      nodesLayer.innerHTML = '';
+      nodeEls = new Map();
+
+      for (const n of currentGraph.nodes) {
+        const el = document.createElement('div');
+        el.className = `g-node type-${n.entityType}${n.isRaw ? ' is-raw' : ''}`;
+        el.style.left = `${n.x}px`; el.style.top = `${n.y}px`;
+        el.dataset.nodeId = n.id;
+        const tagsHtml = (n.metaTags || []).map(t => `<span class="tag ${t.cls}">${esc(t.text)}</span>`).join('');
+        el.innerHTML = `
+          <div class="port port-in"></div>
+          <div class="g-node-ico">${getIcon(n.iconKey)}</div>
+          <div class="g-node-body">
+            <div class="g-node-title" title="${esc(n.title)}">${esc(n.title)}</div>
+            <div class="g-node-meta">${tagsHtml}</div>
+          </div>
+          <div class="port port-out"></div>`;
+
+        attachNodeInteraction(el, n);
+        nodesLayer.appendChild(el);
+        nodeEls.set(n.id, el);
+      }
+
+      // Render SVG edges & labels
+      const pathsG = $('edges-paths-g'), labelsG = $('edges-labels-g');
+      pathsG.innerHTML = ''; labelsG.innerHTML = '';
+      edgeEls = new Map();
+
+      const ns = 'http://www.w3.org/2000/svg';
+      for (const e of currentGraph.edges) {
+        const geo = computeEdgeGeometry(e, cachedSlots.inSlots, cachedSlots.outSlots);
+        if (!geo) continue;
+
+        const path = document.createElementNS(ns, 'path');
+        path.setAttribute('d', geo.d);
+        path.setAttribute('stroke', e.color || '#64748b');
+        const mk = e.kind === 'prereq' ? 'url(#arr-prereq)' : e.kind === 'unlock' ? 'url(#arr-unlock)' : 'url(#arr-def)';
+        path.setAttribute('marker-end', mk);
+        path.classList.add('g-edge', `edge-${e.kind}`);
+        path.dataset.edgeId = e.id;
+
+        path.addEventListener('mouseenter', ev => showEdgeTooltip(ev, e));
+        path.addEventListener('mousemove', ev => moveEdgeTooltip(ev));
+        path.addEventListener('mouseleave', () => $('edge-tooltip').classList.add('hidden'));
+        path.addEventListener('click', ev => { ev.stopPropagation(); selectNode(e.to); });
+        pathsG.appendChild(path);
+
+        let lblG = null;
+        if (e.label) {
+          lblG = document.createElementNS(ns, 'g');
+          lblG.classList.add('edge-label-g');
+          lblG.setAttribute('transform', `translate(${geo.lx.toFixed(1)}, ${geo.ly.toFixed(1)})`);
+          const w = Math.max(28, e.label.length * 6.2 + 10);
+          const rect = document.createElementNS(ns, 'rect');
+          rect.classList.add('edge-label-bg');
+          rect.setAttribute('x', (-w / 2).toFixed(1)); rect.setAttribute('y', '-8.5');
+          rect.setAttribute('width', w.toFixed(1)); rect.setAttribute('height', '17');
+          const txt = document.createElementNS(ns, 'text');
+          txt.classList.add('edge-label-txt');
+          txt.textContent = e.label;
+          lblG.appendChild(rect); lblG.appendChild(txt);
+          labelsG.appendChild(lblG);
+        }
+
+        edgeEls.set(e.id, { path, lblG, edge: e });
+      }
+
+      renderLegend();
+      applyHighlightState();
+      if (autoFit) fitToView();
+    }
+
+    function updateConnectedEdges(nodeId) {
+      for (const e of currentGraph.edges) {
+        if (e.from !== nodeId && e.to !== nodeId) continue;
+        const entry = edgeEls.get(e.id);
+        if (!entry) continue;
+        const geo = computeEdgeGeometry(e, cachedSlots.inSlots, cachedSlots.outSlots);
+        if (!geo) continue;
+        entry.path.setAttribute('d', geo.d);
+        if (entry.lblG) entry.lblG.setAttribute('transform', `translate(${geo.lx.toFixed(1)}, ${geo.ly.toFixed(1)})`);
+      }
+    }
+
+    function applyHighlightState() {
+      const focusId = ui.selectedId || ui.hoveredId;
+      const hasFocus = Boolean(focusId && currentGraph.nodeMap.has(focusId));
+      const inNodes = new Set(), outNodes = new Set(), inEdges = new Set(), outEdges = new Set();
+
+      if (hasFocus) {
+        if (ui.deepTrace) {
+          const walk = (dir) => {
+            const q = [focusId], seen = new Set([focusId]);
+            while (q.length) {
+              const cur = q.shift();
+              for (const e of currentGraph.edges) {
+                if (dir === 'in' && e.to === cur) {
+                  inEdges.add(e.id); inNodes.add(e.from);
+                  if (!seen.has(e.from)) { seen.add(e.from); q.push(e.from); }
+                } else if (dir === 'out' && e.from === cur) {
+                  outEdges.add(e.id); outNodes.add(e.to);
+                  if (!seen.has(e.to)) { seen.add(e.to); q.push(e.to); }
+                }
+              }
+            }
+          };
+          walk('in'); walk('out');
+        } else {
+          for (const e of currentGraph.edges) {
+            if (e.to === focusId) { inEdges.add(e.id); inNodes.add(e.from); }
+            if (e.from === focusId) { outEdges.add(e.id); outNodes.add(e.to); }
+          }
+        }
+      }
+
+      for (const [id, el] of nodeEls.entries()) {
+        el.classList.toggle('selected', id === ui.selectedId);
+        el.classList.toggle('hl-in', hasFocus && inNodes.has(id) && id !== focusId);
+        el.classList.toggle('hl-out', hasFocus && outNodes.has(id) && id !== focusId);
+        el.classList.toggle('dimmed', hasFocus && id !== focusId && !inNodes.has(id) && !outNodes.has(id));
+      }
+
+      for (const [eid, { path, lblG, edge }] of edgeEls.entries()) {
+        const isIn = inEdges.has(eid), isOut = outEdges.has(eid);
+        path.classList.toggle('hl-in', isIn);
+        path.classList.toggle('hl-out', isOut);
+        path.classList.toggle('dimmed', hasFocus && !isIn && !isOut);
+        if (isIn) path.setAttribute('marker-end', 'url(#arr-in)');
+        else if (isOut) path.setAttribute('marker-end', 'url(#arr-out)');
+        else path.setAttribute('marker-end', edge.kind === 'prereq' ? 'url(#arr-prereq)' : edge.kind === 'unlock' ? 'url(#arr-unlock)' : 'url(#arr-def)');
+
+        if (lblG) {
+          lblG.classList.toggle('hl-in', isIn);
+          lblG.classList.toggle('hl-out', isOut);
+          lblG.classList.toggle('dimmed', hasFocus && !isIn && !isOut);
+          const showLbl = ui.showAllLabels || isIn || isOut;
+          lblG.classList.toggle('hidden-lbl', !showLbl);
+        }
+      }
+    }
+
+    function showEdgeTooltip(ev, e) {
+      const fromN = currentGraph.nodeMap.get(e.from), toN = currentGraph.nodeMap.get(e.to);
+      const tip = $('edge-tooltip');
+      tip.innerHTML = `<b>${esc(fromN?.title)}</b> → <b>${esc(toN?.title)}</b>${e.label ? `<br>Кол-во: <b style="color:#facc15">${esc(e.label)}</b>` : ''}<br><span style="color:var(--muted)">${esc(e.detail || '')}</span>`;
+      tip.classList.remove('hidden');
+      moveEdgeTooltip(ev);
+    }
+    function moveEdgeTooltip(ev) {
+      const tip = $('edge-tooltip');
+      tip.style.left = `${ev.clientX + 14}px`; tip.style.top = `${ev.clientY + 14}px`;
+    }
+
+    function renderLegend() {
+      const box = $('graph-legend');
+      const items = [
+        ['#4ade80', 'Входящие (из чего)'], ['#facc15', 'Исходящие (куда идёт)'],
+      ];
+      if (ui.mode === 'craft' || ui.mode === 'unified') {
+        items.push(['#2dd4bf', 'Руками'], ['#38bdf8', 'Верстак'], ['#fb923c', 'Печь/Костёр'], ['#c084fc', 'Переработчик']);
+      }
+      if (ui.mode === 'structures') items.push(['#fb923c', 'Стройматериалы'], ['#c084fc', 'Чертёж/Апгрейд']);
+      if (ui.mode === 'research') items.push(['#38bdf8', 'Пререквизит'], ['#4ade80', 'Стоимость'], ['#c084fc', 'Открывает']);
+      box.innerHTML = items.map(([c, l]) => `<span class="leg-item"><i class="leg-line" style="background:${c}"></i>${l}</span>`).join('') +
+        `<span style="color:var(--muted);margin-left:4px">• Двойной клик по ноде — изолировать цепочку</span>`;
+    }
+
+    function applyTransform() {
+      $('graph-stage').style.transform = `translate3d(${ui.panX}px, ${ui.panY}px, 0) scale(${ui.scale})`;
+      $('zoom-lbl').textContent = `${Math.round(ui.scale * 100)}%`;
+    }
+
+    function fitToView() {
+      const vp = $('graph-view'), nodes = currentGraph.nodes;
+      if (!vp || !nodes.length) return;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const n of nodes) {
+        minX = Math.min(minX, n.x); minY = Math.min(minY, n.y - 46);
+        maxX = Math.max(maxX, n.x + n.w); maxY = Math.max(maxY, n.y + n.h);
+      }
+      const pad = 42, w = Math.max(100, maxX - minX + pad * 2), h = Math.max(100, maxY - minY + pad * 2);
+      const rect = vp.getBoundingClientRect();
+      ui.scale = Math.max(0.18, Math.min(1.15, Math.min(rect.width / w, rect.height / h)));
+      ui.panX = (rect.width - (maxX - minX) * ui.scale) / 2 - minX * ui.scale;
+      ui.panY = (rect.height - (maxY - minY) * ui.scale) / 2 - minY * ui.scale;
+      applyTransform();
+    }
+
+    function centerOnNode(nodeId) {
+      const n = currentGraph.nodeMap.get(nodeId), vp = $('graph-view');
+      if (!n || !vp) return;
+      const rect = vp.getBoundingClientRect();
+      ui.scale = Math.max(ui.scale, 0.85);
+      ui.panX = rect.width / 2 - (n.x + n.w / 2) * ui.scale;
+      ui.panY = rect.height / 2 - (n.y + n.h / 2) * ui.scale;
+      applyTransform();
+    }
+
+    function attachNodeInteraction(el, n) {
+      let down = false, moved = false, sx = 0, sy = 0, origX = 0, origY = 0;
+
+      el.addEventListener('mouseenter', () => { if (!ui.selectedId) { ui.hoveredId = n.id; applyHighlightState(); } });
+      el.addEventListener('mouseleave', () => { if (ui.hoveredId === n.id) { ui.hoveredId = null; applyHighlightState(); } });
+
+      el.addEventListener('mousedown', ev => {
+        if (ev.button !== 0) return;
+        ev.stopPropagation();
+        down = true; moved = false; sx = ev.clientX; sy = ev.clientY; origX = n.x; origY = n.y;
+        const onMove = me => {
+          if (!down) return;
+          const dx = me.clientX - sx, dy = me.clientY - sy;
+          if (!moved && Math.hypot(dx, dy) > 4) moved = true;
+          if (moved) {
+            n.x = Math.round(origX + dx / ui.scale);
+            n.y = Math.round(origY + dy / ui.scale);
+            el.style.left = `${n.x}px`; el.style.top = `${n.y}px`;
+            const modeKey = ui.isolatedId ? `iso:${ui.isolatedId}` : ui.mode;
+            if (!ui.customPos[modeKey]) ui.customPos[modeKey] = {};
+            ui.customPos[modeKey][n.id] = { x: n.x, y: n.y };
+            updateConnectedEdges(n.id);
+          }
+        };
+        const onUp = () => {
+          down = false;
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          if (!moved) selectNode(n.id);
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      });
+
+      el.addEventListener('dblclick', ev => {
+        ev.stopPropagation();
+        ui.isolatedId = ui.isolatedId === n.id ? null : n.id;
+        ui.selectedId = n.id;
+        renderGraph(true);
+        renderInspector();
+      });
+    }
+
+    function selectNode(nodeId, jumpToGraph = false) {
+      ui.selectedId = nodeId;
+      if (jumpToGraph && nodeId) {
+        if (!currentGraph.nodeMap.has(nodeId)) {
+          if (nodeId.startsWith('res:')) switchMode('research');
+          else if (nodeId.startsWith('struct:') || nodeId.startsWith('upg:')) switchMode('structures');
+          else switchMode('craft');
+          ui.selectedId = nodeId;
+        }
+        if (currentGraph.nodeMap.has(nodeId)) centerOnNode(nodeId);
+      }
+      applyHighlightState();
+      renderInspector();
+    }
+
+    // Pan & Zoom on graph viewport
+    {
+      const vp = $('graph-view');
+      let panning = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
+      vp.addEventListener('mousedown', e => {
+        if (e.button !== 0 || e.target.closest('.g-node, .iso-banner, .graph-legend')) return;
+        panning = true; moved = false; sx = e.clientX; sy = e.clientY; ox = ui.panX; oy = ui.panY;
+      });
+      window.addEventListener('mousemove', e => {
+        if (!panning) return;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (Math.hypot(dx, dy) > 4) moved = true;
+        ui.panX = ox + dx; ui.panY = oy + dy;
+        applyTransform();
+      });
+      window.addEventListener('mouseup', e => {
+        if (!panning) return;
+        panning = false;
+        if (!moved && e.target.closest('#graph-view') && !e.target.closest('.g-edge')) {
+          ui.selectedId = null;
+          applyHighlightState();
+          renderInspector();
+        }
+      });
+      vp.addEventListener('wheel', e => {
+        e.preventDefault();
+        const rect = vp.getBoundingClientRect();
+        const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+        const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+        const nextScale = Math.max(0.14, Math.min(2.4, ui.scale * factor));
+        ui.panX = mx - (mx - ui.panX) * (nextScale / ui.scale);
+        ui.panY = my - (my - ui.panY) * (nextScale / ui.scale);
+        ui.scale = nextScale;
+        applyTransform();
+      }, { passive: false });
+    }
+
+    /* =========================================================================
+       7. RIGHT INSPECTOR & LIVE NODE EDITOR
+       ========================================================================= */
+    function addNumField(parent, label, value, step, onChange) {
+      const f = document.createElement('div'); f.className = 'field';
+      f.innerHTML = `<label>${esc(label)}</label><input type="number" step="${step}" value="${value ?? 0}" />`;
+      const inp = f.querySelector('input');
+      inp.addEventListener('change', () => {
+        const v = parseFloat(inp.value);
+        if (!Number.isFinite(v)) return;
+        onChange(v);
+        saveState();
+        if (ui.mode !== 'balance') renderGraph(false);
+        renderInspector();
+      });
+      parent.appendChild(f);
+    }
+
+    function addSelectField(parent, label, value, options, onChange) {
+      const f = document.createElement('div'); f.className = 'field';
+      f.innerHTML = `<label>${esc(label)}</label><select>${options.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(value ?? '') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+      f.querySelector('select').addEventListener('change', e => {
+        onChange(e.target.value);
+        saveState();
+        if (ui.mode !== 'balance') renderGraph(false);
+        renderInspector();
+      });
+      parent.appendChild(f);
+    }
+
+    function renderIngredientMapEditor(container, title, mapObj, onMutate) {
+      const box = document.createElement('div'); box.className = 'insp-sec';
+      const itemOpts = Object.values(STATE.CATALOG).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+
+      const rebuild = () => {
+        box.innerHTML = `<div class="insp-sec-title"><span>${esc(title)}</span><button class="btn btn-sm btn-green" id="add-ing-btn">+ Ресурс</button></div>`;
+        for (const [id, amt] of Object.entries(mapObj)) {
+          const row = document.createElement('div'); row.className = 'ing-edit-row';
+          row.innerHTML = `
+            <select>${itemOpts.map(it => `<option value="${it.id}" ${it.id === id ? 'selected' : ''}>${esc(it.name)} (${it.unit})</option>`).join('')}</select>
+            <input type="number" step="0.05" min="0.01" value="${amt}" />
+            <button class="btn btn-sm btn-danger" title="Удалить">✕</button>`;
+          const sel = row.querySelector('select'), inp = row.querySelector('input');
+          sel.onchange = () => {
+            const newId = sel.value;
+            if (newId !== id) { const val = mapObj[id]; delete mapObj[id]; mapObj[newId] = val; onMutate(); }
+          };
+          inp.onchange = () => { const v = parseFloat(inp.value); if (v > 0) { mapObj[id] = Number(v.toFixed(3)); onMutate(); } };
+          row.querySelector('button').onclick = () => { delete mapObj[id]; onMutate(); };
+          box.appendChild(row);
+        }
+        box.querySelector('#add-ing-btn').onclick = () => {
+          const pick = itemOpts.find(it => !(it.id in mapObj))?.id || 'wood';
+          mapObj[pick] = 1;
+          onMutate();
+        };
+      };
+      rebuild();
+      container.appendChild(box);
+    }
+
+    function renderStepsEditor(container, st, onMutate) {
+      const box = document.createElement('div'); box.className = 'insp-sec';
+      const itemOpts = Object.values(STATE.CATALOG).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+      box.innerHTML = `<div class="insp-sec-title"><span>Этапы строительства (steps)</span><button class="btn btn-sm btn-green" id="add-step-btn">+ Этап</button></div>`;
+      st.steps = st.steps || [];
+      st.steps.forEach((step, idx) => {
+        const row = document.createElement('div'); row.className = 'ing-edit-row';
+        row.innerHTML = `
+          <select>${itemOpts.map(it => `<option value="${it.id}" ${it.id === step.id ? 'selected' : ''}>${esc(it.name)} (${it.unit})</option>`).join('')}</select>
+          <input type="number" step="0.1" min="0.05" value="${step.amount}" />
+          <button class="btn btn-sm btn-danger">✕</button>`;
+        row.querySelector('select').onchange = e => { step.id = e.target.value; onMutate(); };
+        row.querySelector('input').onchange = e => { const v = parseFloat(e.target.value); if (v > 0) { step.amount = Number(v.toFixed(2)); onMutate(); } };
+        row.querySelector('button').onclick = () => { st.steps.splice(idx, 1); onMutate(); };
+        box.appendChild(row);
+      });
+      box.querySelector('#add-step-btn').onclick = () => { st.steps.push({ id: 'iron_ingot', amount: 1 }); onMutate(); };
+      container.appendChild(box);
+    }
+
+    function makeChip(nodeId, iconKey, title, qtyText) {
+      const div = document.createElement('div'); div.className = 'link-chip';
+      div.innerHTML = `<span class="link-chip-ico">${getIcon(iconKey)}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(title)}</span>${qtyText ? `<span class="link-chip-qty">${esc(qtyText)}</span>` : ''}`;
+      div.onclick = () => selectNode(nodeId, true);
+      return div;
+    }
+
+    function renderInspector() {
+      const icoEl = $('insp-ico'), titleEl = $('insp-title'), subEl = $('insp-sub'), body = $('insp-body');
+      if (!ui.selectedId) {
+        icoEl.innerHTML = getIcon('crate');
+        titleEl.textContent = 'Инспектор ноды';
+        subEl.textContent = 'Кликните на элемент графа';
+        body.innerHTML = `<div class="insp-empty">
+          <b>Как работать со студией:</b><br><br>
+          • <b>ЛКМ по карточке</b> — подсветить связи, увидеть полную сырьевую себестоимость и редактировать параметры.<br>
+          • <b>Двойной клик по карточке</b> — изолировать только её цепочку.<br>
+          • <b>Перетаскивание карточек</b> — ручная подстройка раскладки.<br>
+          • <b>Колёсико</b> — масштаб, <b>F</b> — вместить в экран.
+        </div>`;
+        return;
+      }
+
+      const [eType, eId] = ui.selectedId.split(':');
+      body.innerHTML = '';
+
+      const onMutate = () => { saveState(); if (ui.mode !== 'balance') renderGraph(false); renderInspector(); };
+
+      // Quick actions bar (Isolate / Jump)
+      const actRow = document.createElement('div');
+      actRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
+      const bIso = document.createElement('button');
+      bIso.className = 'btn btn-sm btn-primary';
+      bIso.textContent = ui.isolatedId === ui.selectedId ? 'Выйти из изоляции' : '🔍 Изолировать цепочку';
+      bIso.onclick = () => {
+        if (ui.mode === 'balance') switchMode('unified');
+        ui.isolatedId = ui.isolatedId === ui.selectedId ? null : ui.selectedId;
+        renderGraph(true); renderInspector();
+      };
+      actRow.appendChild(bIso);
+      body.appendChild(actRow);
+
+      // BOM section helper
+      const appendBOM = (t, id) => {
+        const bom = computeRawBOM(t, id);
+        const entries = Object.entries(bom.raw).sort((a, b) => b[1] - a[1]);
+        if (!entries.length) return;
+        const sec = document.createElement('div'); sec.className = 'insp-sec';
+        sec.innerHTML = `<div class="insp-sec-title"><span>Полное базовое сырьё (BOM)</span><span style="color:var(--accent)">~${bom.totalMinutes >= 60 ? (bom.totalMinutes / 60).toFixed(1) + ' ч' : bom.totalMinutes + ' мин'}</span></div>`;
+        const list = document.createElement('div'); list.className = 'chip-list';
+        for (const [rid, amt] of entries) {
+          const it = STATE.CATALOG[rid];
+          if (it) list.appendChild(makeChip(`item:${rid}`, it.iconKey, it.name, `${fmtNum(amt)} ${it.unit}`));
+        }
+        sec.appendChild(list);
+        body.appendChild(sec);
+      };
+
+      if (eType === 'item') {
+        const it = STATE.CATALOG[eId];
+        if (!it) return;
+        icoEl.innerHTML = getIcon(it.iconKey);
+        titleEl.textContent = it.name;
+        subEl.textContent = `Предмет • ID: ${it.id} • Тир ${getItemTier(it.id)} • ${it.unit}`;
+
+        if (it.desc) {
+          const d = document.createElement('div');
+          d.style.cssText = 'font-size:11.5px;color:var(--muted);line-height:1.4';
+          d.textContent = it.desc;
+          body.appendChild(d);
+        }
+
+        // Recipes producing this item
+        const recs = STATE.RECIPES.filter(r => r.output === eId);
+        const furns = STATE.FURNACE_RECIPES.filter(f => f.output === eId);
+
+        if (recs.length || furns.length) appendBOM('item', eId);
+
+        // Where this item is used
+        const usedCraft = STATE.RECIPES.filter(r => !r.overridesId && r.ingredients && eId in r.ingredients);
+        const usedFurn = STATE.FURNACE_RECIPES.filter(f => f.input === eId || eId === 'coal');
+        const usedStruct = Object.values(STATE.STRUCTURE_DEFS).filter(s => (s.steps || []).some(st => st.id === eId));
+        const usedRes = STATE.RESEARCH_TREE.filter(r => (r.cost && eId in r.cost) || r.requiredModule === eId);
+
+        if (usedCraft.length || usedFurn.length || usedStruct.length || usedRes.length) {
+          const sec = document.createElement('div'); sec.className = 'insp-sec';
+          sec.innerHTML = `<div class="insp-sec-title"><span>Используется в (${usedCraft.length + usedFurn.length + usedStruct.length + usedRes.length})</span></div>`;
+          const list = document.createElement('div'); list.className = 'chip-list';
+          for (const r of usedCraft) {
+            const o = STATE.CATALOG[r.output];
+            if (o) list.appendChild(makeChip(`item:${o.id}`, o.iconKey, `Крафт: ${o.name}`, `${fmtNum(r.ingredients[eId])} ${it.unit}`));
+          }
+          for (const f of usedFurn) {
+            const o = STATE.CATALOG[f.output];
+            const q = f.input === eId ? f.orePerIngot : f.coalPerIngot;
+            if (o) list.appendChild(makeChip(`item:${o.id}`, o.iconKey, `Печь: ${o.name}`, `${fmtNum(q)} кг`));
+          }
+          for (const s of usedStruct) {
+            const amt = s.steps.filter(st => st.id === eId).reduce((a, b) => a + b.amount, 0);
+            list.appendChild(makeChip(`struct:${s.kind}`, s.iconKey, `Стройка: ${s.name}`, `${fmtNum(amt)} ${it.unit}`));
+          }
+          for (const r of usedRes) {
+            const q = r.requiredModule === eId ? 'Модуль ПК' : `${fmtNum(r.cost[eId])} ${it.unit}`;
+            list.appendChild(makeChip(`res:${r.id}`, r.iconKey || 's_research_table', `Исслед.: ${r.name}`, q));
+          }
+          sec.appendChild(list);
+          body.appendChild(sec);
+        }
+
+        // Editable item properties
+        const secProps = document.createElement('div'); secProps.className = 'insp-sec';
+        secProps.innerHTML = `<div class="insp-sec-title"><span>Параметры предмета</span><span>${it.unit}</span></div><div class="form-grid" id="ed-it-g"></div>`;
+        const g = secProps.querySelector('#ed-it-g');
+        addNumField(g, 'Вес (кг / ед.)', it.weight, 0.05, v => { it.weight = v; });
+        if (it.eat?.kcalPerKg !== undefined) addNumField(g, 'Ккал / кг', it.eat.kcalPerKg, 50, v => { it.eat.kcalPerKg = v; });
+        if (it.eat?.mlPerKg !== undefined) addNumField(g, 'Вода мл / кг', it.eat.mlPerKg, 50, v => { it.eat.mlPerKg = v; });
+        if (it.eat?.toxPerKg !== undefined) addNumField(g, 'Токс. / кг', it.eat.toxPerKg, 0.5, v => { it.eat.toxPerKg = v; });
+        if (it.damage !== undefined) addNumField(g, 'Урон', it.damage, 1, v => { it.damage = v; });
+        if (it.range !== undefined) addNumField(g, 'Дальность (м)', it.range, 0.5, v => { it.range = v; });
+        if (it.maxDurability !== undefined) addNumField(g, 'Прочность', it.maxDurability, 5, v => { it.maxDurability = v; });
+        if (it.armorBonus !== undefined) addNumField(g, 'Броня', it.armorBonus, 1, v => { it.armorBonus = v; });
+        if (it.coldComfortBonus !== undefined) addNumField(g, 'Защита холод °C', it.coldComfortBonus, 1, v => { it.coldComfortBonus = v; });
+        if (it.heatComfortBonus !== undefined) addNumField(g, 'Защита жара °C', it.heatComfortBonus, 1, v => { it.heatComfortBonus = v; });
+        if (it.dustResistMax !== undefined) addNumField(g, 'Макс. пыль', it.dustResistMax, 1, v => { it.dustResistMax = v; });
+        if (it.toxResistBonus !== undefined) addNumField(g, 'Защита токс.', it.toxResistBonus, 1, v => { it.toxResistBonus = v; });
+        if (it.acidResistBonus !== undefined) addNumField(g, 'Защита кисл.', it.acidResistBonus, 1, v => { it.acidResistBonus = v; });
+        if (it.radResistPct !== undefined) addNumField(g, 'Защита рад. %', it.radResistPct, 5, v => { it.radResistPct = v; });
+        if (it.spoilHours !== undefined) addNumField(g, 'Срок порчи (ч при 20°C)', it.spoilHours, 6, v => { it.spoilHours = v; });
+        if (it.maxCarryKg !== undefined) addNumField(g, 'Макс. перенос (кг)', it.maxCarryKg, 5, v => { it.maxCarryKg = v; it.weightSoftKg = v; it.weightHardKg = Number((v * 1.5).toFixed(1)); });
+        if (it.exoCarryBonusKg !== undefined) addNumField(g, 'Бонус веса экзо (кг)', it.exoCarryBonusKg, 5, v => { it.exoCarryBonusKg = v; });
+        if (it.isCpu) {
+          addNumField(g, 'Частота CPU (Гц)', it.hz, 10, v => { it.hz = v; });
+          addNumField(g, 'Потребление CPU (EU/с)', it.euPerSec, 2, v => { it.euPerSec = v; });
+          addNumField(g, 'Тепло CPU (Вт)', it.heatW, 2, v => { it.heatW = v; });
+        }
+        if (it.healHp !== undefined) addNumField(g, 'Лечение HP', it.healHp, 2, v => { it.healHp = v; });
+        if (it.maxChargeEu !== undefined) addNumField(g, 'Заряд (EU)', it.maxChargeEu, 100, v => { it.maxChargeEu = v; });
+        if (it.drainEuPerHr !== undefined) addNumField(g, 'Разряд EU/ч', it.drainEuPerHr, 2, v => { it.drainEuPerHr = v; });
+        body.appendChild(secProps);
+
+        // Editable Recipes producing this item
+        for (const r of recs) {
+          const rSec = document.createElement('div'); rSec.className = 'insp-sec';
+          rSec.innerHTML = `<div class="insp-sec-title"><span>Рецепт: ${esc(r.id)}</span><span>${STATION_META[r.station]?.label || r.station}</span></div><div class="form-grid" id="rg-${esc(r.id)}"></div>`;
+          const rg = rSec.querySelector(`#rg-${CSS.escape(r.id)}`);
+          addNumField(rg, 'Выход', r.amount, 0.1, v => { r.amount = v; });
+          addNumField(rg, 'Время (мин)', r.gameMinutes, 1, v => { r.gameMinutes = v; });
+          if (r.workbenchMinutes !== undefined || r.station === 'hand') addNumField(rg, 'На верстаке (мин)', r.workbenchMinutes ?? r.gameMinutes, 0.5, v => { r.workbenchMinutes = v; });
+          addSelectField(rg, 'Станция', r.station, [['hand', 'Руками'], ['workbench', 'Верстак'], ['processor', 'Переработчик'], ['molecular', '3D-принтер (ИИ)']], v => { r.station = v; });
+          addSelectField(rg, 'Исследование', r.blueprintId || '', [['', '— Без чертежа (Т0) —'], ...STATE.RESEARCH_TREE.map(x => [x.id, `Т${x.tier}: ${x.name}`])], v => { r.blueprintId = v || null; });
+          body.appendChild(rSec);
+          renderIngredientMapEditor(body, `Ингредиенты (${r.id})`, r.ingredients, onMutate);
+        }
+
+        for (const f of furns) {
+          const fSec = document.createElement('div'); fSec.className = 'insp-sec';
+          fSec.innerHTML = `<div class="insp-sec-title"><span>Плавка в печи: ${esc(f.id)}</span></div><div class="form-grid" id="fg-${esc(f.id)}"></div>`;
+          const fg = fSec.querySelector(`#fg-${CSS.escape(f.id)}`);
+          addNumField(fg, 'Руды на слиток (кг)', f.orePerIngot, 0.1, v => { f.orePerIngot = v; });
+          addNumField(fg, 'Угля на слиток (кг)', f.coalPerIngot, 0.1, v => { f.coalPerIngot = v; });
+          addNumField(fg, 'Время (мин)', f.gameMinutes, 1, v => { f.gameMinutes = v; });
+          addNumField(fg, 'Выход (кг)', f.amount, 0.1, v => { f.amount = v; });
+          body.appendChild(fSec);
+        }
+      } else if (eType === 'structure') {
+        const st = STATE.STRUCTURE_DEFS[eId];
+        if (!st) return;
+        icoEl.innerHTML = getIcon(st.iconKey);
+        titleEl.textContent = st.name;
+        subEl.textContent = `Структура • ID: ${st.kind} • Тир ${getStructTier(st)}`;
+        if (st.desc) { const d = document.createElement('div'); d.style.cssText = 'font-size:11.5px;color:var(--muted);line-height:1.4'; d.textContent = st.desc; body.appendChild(d); }
+
+        if (st.blueprintId) {
+          const r = getResearchById(st.blueprintId);
+          if (r) {
+            const bJump = document.createElement('button'); bJump.className = 'btn btn-sm';
+            bJump.textContent = `🔬 Исследование: ${r.name}`;
+            bJump.onclick = () => selectNode(`res:${r.id}`, true);
+            actRow.appendChild(bJump);
+          }
+        }
+
+        appendBOM('structure', eId);
+
+        const sec = document.createElement('div'); sec.className = 'insp-sec';
+        sec.innerHTML = `<div class="insp-sec-title"><span>Параметры структуры</span></div><div class="form-grid" id="ed-st-g"></div>`;
+        const g = sec.querySelector('#ed-st-g');
+        addNumField(g, 'Время постройки (мин)', st.buildMinutes || 0, 5, v => { st.buildMinutes = v; });
+        addNumField(g, 'Радиус (м)', st.radius, 0.05, v => { st.radius = v; });
+        addSelectField(g, 'Исследование', st.blueprintId || '', [['', '— Базовая (Т0) —'], ...STATE.RESEARCH_TREE.map(x => [x.id, `Т${x.tier}: ${x.name}`])], v => { st.blueprintId = v || null; });
+        if (st.storageSlots !== undefined) addNumField(g, 'Слотов хранения', st.storageSlots, 1, v => { st.storageSlots = v; });
+        if (st.maxWeightKg !== undefined) addNumField(g, 'Макс. вес (кг)', st.maxWeightKg, 10, v => { st.maxWeightKg = v; });
+        if (st.fuelMaxKg !== undefined) addNumField(g, 'Макс. топливо (кг)', st.fuelMaxKg, 5, v => { st.fuelMaxKg = v; });
+        if (st.consumeEu !== undefined) addNumField(g, 'Потребление EU/с', st.consumeEu, 1, v => { st.consumeEu = v; });
+        if (st.outputEu !== undefined) addNumField(g, 'Выработка EU/с', st.outputEu, 5, v => { st.outputEu = v; });
+        if (st.speedKmh !== undefined) addNumField(g, 'Скорость (км/ч)', st.speedKmh, 1, v => { st.speedKmh = v; });
+        body.appendChild(sec);
+        renderStepsEditor(body, st, onMutate);
+      } else if (eType === 'upgrade') {
+        const u = STATE.STRUCTURE_UPGRADES[eId];
+        if (!u) return;
+        icoEl.innerHTML = getIcon(u.iconKey);
+        titleEl.textContent = u.name;
+        subEl.textContent = `Улучшение структуры • ${STATE.STRUCTURE_DEFS[u.parentKind]?.name || u.parentKind}`;
+        appendBOM('upgrade', eId);
+        const sec = document.createElement('div'); sec.className = 'insp-sec';
+        sec.innerHTML = `<div class="insp-sec-title"><span>Параметры апгрейда</span></div><div class="form-grid" id="ed-u-g"></div>`;
+        addNumField(sec.querySelector('#ed-u-g'), 'Монтаж (мин)', u.minutes, 1, v => { u.minutes = v; });
+        body.appendChild(sec);
+        renderIngredientMapEditor(body, 'Ресурсы на апгрейд', u.ingredients, onMutate);
+      } else if (eType === 'research') {
+        const res = getResearchById(eId);
+        if (!res) return;
+        icoEl.innerHTML = getIcon(res.iconKey || 's_research_table');
+        titleEl.textContent = res.name;
+        subEl.textContent = `Исследование • Тир ${res.tier} • Стол ур. ${res.tableLevel} • ${res.gameHours} ч`;
+        if (res.desc) { const d = document.createElement('div'); d.style.cssText = 'font-size:11.5px;color:var(--muted);line-height:1.4'; d.textContent = res.desc; body.appendChild(d); }
+
+        // Unlocked items & structures
+        const unItems = STATE.RECIPES.filter(r => r.blueprintId === res.id && !r.overridesId);
+        const unStructs = Object.values(STATE.STRUCTURE_DEFS).filter(s => s.blueprintId === res.id);
+        if (unItems.length || unStructs.length) {
+          const secU = document.createElement('div'); secU.className = 'insp-sec';
+          secU.innerHTML = `<div class="insp-sec-title"><span>Открывает (${unItems.length + unStructs.length})</span></div>`;
+          const list = document.createElement('div'); list.className = 'chip-list';
+          for (const s of unStructs) list.appendChild(makeChip(`struct:${s.kind}`, s.iconKey, `Структура: ${s.name}`, `Т${res.tier}`));
+          for (const r of unItems) {
+            const it = STATE.CATALOG[r.output];
+            if (it) list.appendChild(makeChip(`item:${it.id}`, it.iconKey, `Предмет: ${it.name}`, `${r.gameMinutes}м`));
+          }
+          secU.appendChild(list);
+          body.appendChild(secU);
+        }
+
+        appendBOM('research', eId);
+
+        const bytesVal = res.bytes || Math.round((res.gameHours || 1) * 60), minHzVal = res.minHz || 1;
+        const calcB = document.createElement('div'); calcB.className = 'calc-box';
+        const fmtDur = hz => { const h = bytesVal / (hz * 60); return h >= 2880 ? `${(h / 2880).toFixed(2)} лет` : h >= 720 ? `${(h / 720).toFixed(1)} мес.` : h >= 24 ? `${(h / 24).toFixed(1)} дн.` : `${h.toFixed(1)} ч`; };
+        calcB.innerHTML = `<b>Объём:</b> ${formatBytes(bytesVal)} • <b>Мин.:</b> ${formatHz(minHzVal)}<br>При ${formatHz(minHzVal)}: <b>${fmtDur(minHzVal)}</b> • При ${formatHz(minHzVal * 3)}: <b>${fmtDur(minHzVal * 3)}</b>`;
+        body.appendChild(calcB);
+
+        const sec = document.createElement('div'); sec.className = 'insp-sec';
+        sec.innerHTML = `<div class="insp-sec-title"><span>Параметры исследования (Наука 2.0)</span></div><div class="form-grid" id="ed-r-g"></div>`;
+        const g = sec.querySelector('#ed-r-g');
+        addNumField(g, 'Объём (Байт)', bytesVal, bytesVal >= 1e6 ? 1000000 : bytesVal >= 1000 ? 500 : 30, v => { res.bytes = Math.max(10, Math.round(v)); res.gameHours = Number((res.bytes / (Math.max(1, res.minHz || 1) * 60)).toFixed(1)); });
+        addNumField(g, 'Мин. частота (Гц)', minHzVal, minHzVal >= 100 ? 50 : 5, v => { res.minHz = Math.max(1, Math.round(v)); });
+        addNumField(g, 'Тир (1–6)', res.tier, 1, v => { res.tier = Math.max(1, Math.min(6, Math.round(v))); });
+        addSelectField(g, 'Станция', res.requiresAiCore || res.tableLevel >= 4 ? 4 : (res.tableLevel || 1), [[1, '1 — Ручной стол (1 Гц)'], [3, '3 — Компьютер'], [4, '4 — ИИ-Ядро (только авто)']], v => { const n = Number(v); res.tableLevel = n; res.requiresAiCore = n >= 4; });
+        body.appendChild(sec);
+        renderIngredientMapEditor(body, 'Стоимость исследования (cost)', res.cost, onMutate);
+      }
+    }
+
+    /* =========================================================================
+       8. BALANCE STUDIO & DIAGNOSTIC AUDIT
+       ========================================================================= */
+    function bindCfgNum(parent, label, obj, key, step = 1, onAfter = null) {
+      const f = document.createElement('div'); f.className = 'field';
+      f.innerHTML = `<label>${esc(label)}</label><input type="number" step="${step}" value="${obj[key] ?? 0}" />`;
+      f.querySelector('input').onchange = e => {
+        const v = parseFloat(e.target.value);
+        if (!Number.isFinite(v)) return;
+        obj[key] = v;
+        saveState();
+        if (onAfter) onAfter();
+      };
+      parent.appendChild(f);
+    }
+
+    function renderBalanceStudio() {
+      const box = $('bal-content');
+      box.innerHTML = '';
+      const tab = ui.balTab;
+
+      if (tab === 'audit') renderAuditTab(box);
+      else if (tab === 'science') renderScienceTab(box);
+      else if (tab === 'player') renderPlayerTab(box);
+      else if (tab === 'energy') renderEnergyTab(box);
+      else if (tab === 'world') renderWorldTab(box);
+      else if (tab === 'climate') renderClimateTab(box);
+      else if (tab === 'biomes') renderBiomesTab(box);
+      else if (tab === 'flora') renderFloraTab(box);
+      else if (tab === 'tables') renderMasterTablesTab(box);
+    }
+
+    function renderAuditTab(box) {
+      const itemCount = Object.keys(STATE.CATALOG).length;
+      const recCount = STATE.RECIPES.length + STATE.FURNACE_RECIPES.length;
+      const stCount = Object.keys(STATE.STRUCTURE_DEFS).length;
+      const resCount = STATE.RESEARCH_TREE.length;
+      const totalResHours = STATE.RESEARCH_TREE.reduce((s, r) => s + (r.gameHours || 0), 0);
+
+      box.innerHTML = `<div class="stat-kpi-row">
+        <div class="kpi-card"><span>Предметов в каталоге</span><b>${itemCount}</b></div>
+        <div class="kpi-card"><span>Рецептов (крафт + печь)</span><b>${recCount}</b></div>
+        <div class="kpi-card"><span>Структур (+ апгрейды)</span><b>${stCount} + ${Object.keys(STATE.STRUCTURE_UPGRADES).length}</b></div>
+        <div class="kpi-card"><span>Исследований</span><b>${resCount}</b></div>
+        <div class="kpi-card"><span>Всего часов на науку</span><b>${totalResHours.toFixed(1)} ч</b></div>
+        <div class="kpi-card"><span>Биомов / Подсезонов</span><b>${Object.keys(STATE.BIOMES).length} / ${STATE.SEASONS.length}</b></div>
+      </div>`;
+
+      // Unused resource audit (resources not used in any craft/smelt/struct/research AND not edible/fuel/gear/tool)
+      const usedAsInput = new Set();
+      for (const r of STATE.RECIPES) for (const k of Object.keys(r.ingredients || {})) usedAsInput.add(k);
+      for (const f of STATE.FURNACE_RECIPES) { usedAsInput.add(f.input); usedAsInput.add('coal'); }
+      for (const s of Object.values(STATE.STRUCTURE_DEFS)) for (const st of (s.steps || [])) usedAsInput.add(st.id);
+      for (const u of Object.values(STATE.STRUCTURE_UPGRADES)) for (const k of Object.keys(u.ingredients || {})) usedAsInput.add(k);
+      for (const r of STATE.RESEARCH_TREE) {
+        for (const k of Object.keys(r.cost || {})) usedAsInput.add(k);
+        if (r.requiredModule) usedAsInput.add(r.requiredModule);
+      }
+      const produced = new Set([...STATE.RECIPES.map(r => r.output), ...STATE.FURNACE_RECIPES.map(f => f.output)]);
+      const orphans = Object.values(STATE.CATALOG).filter(it =>
+        it.isResource && !usedAsInput.has(it.id) && !produced.has(it.id) && !it.eat && !it.isFuel && !it.smeltTo && it.id !== 'crude_oil'
+      );
+
+      const auditEl = document.createElement('div');
+      if (orphans.length) {
+        auditEl.className = 'audit-warn';
+        auditEl.innerHTML = `<b>⚠ Найдены «висячие» ресурсы без применения в рецептах/стройке/исследованиях (${orphans.length}):</b><br>` +
+          orphans.map(o => `<code>${o.id}</code> (${esc(o.name)})`).join(', ') +
+          `<br><span style="opacity:0.85">Подсказка: проверьте рецепты одежды/брони — возможно, стоит добавить их в крафт.</span>`;
+      } else {
+        auditEl.className = 'audit-ok';
+        auditEl.textContent = '✓ Все ресурсы задействованы в экономике игры.';
+      }
+      box.appendChild(auditEl);
+
+      // Research hours & resource demand per tier
+      const grid = document.createElement('div'); grid.className = 'bal-grid';
+
+      // Card 1: Research time breakdown by tier
+      const c1 = document.createElement('div'); c1.className = 'bal-card';
+      let tierRows = '';
+      for (let t = 1; t <= 6; t++) {
+        const list = STATE.RESEARCH_TREE.filter(r => r.tier === t);
+        const hrs = list.reduce((a, r) => a + r.gameHours, 0);
+        const structs = Object.values(STATE.STRUCTURE_DEFS).filter(s => getStructTier(s) === t).length;
+        const pct = Math.round((hrs / Math.max(1, totalResHours)) * 100);
+        tierRows += `<tr><td><span class="tag tag-t${t}">Тир ${t}</span></td><td>${list.length}</td><td><b>${hrs.toFixed(1)} ч</b> (${pct}%)</td><td>${structs} стр.</td></tr>`;
+      }
+      c1.innerHTML = `<h3>Прогрессия по тирам</h3><div class="table-wrap"><table class="bal-table"><thead><tr><th>Тир</th><th>Иссл.</th><th>Время</th><th>Структур</th></tr></thead><tbody>${tierRows}</tbody></table></div>`;
+      grid.appendChild(c1);
+
+      // Card 2: Total raw resources required to research ALL technologies + build 1 of EVERY structure
+      const totRaw = {};
+      for (const r of STATE.RESEARCH_TREE) {
+        const b = computeRawBOM('research', r.id);
+        for (const [k, v] of Object.entries(b.raw)) totRaw[k] = (totRaw[k] || 0) + v;
+      }
+      for (const s of Object.values(STATE.STRUCTURE_DEFS)) {
+        const b = computeRawBOM('structure', s.kind);
+        for (const [k, v] of Object.entries(b.raw)) totRaw[k] = (totRaw[k] || 0) + v;
+      }
+      const topRaw = Object.entries(totRaw).sort((a, b) => b[1] - a[1]).slice(0, 12);
+      const c2 = document.createElement('div'); c2.className = 'bal-card';
+      c2.innerHTML = `<h3>Топ сырья на всю игру (наука + по 1 шт всех структур)</h3><div class="table-wrap"><table class="bal-table"><thead><tr><th>Ресурс</th><th>Всего нужно</th></tr></thead><tbody>` +
+        topRaw.map(([id, amt]) => `<tr><td>${esc(STATE.CATALOG[id]?.name || id)}</td><td><b>${fmtNum(amt)} ${STATE.CATALOG[id]?.unit || ''}</b></td></tr>`).join('') + `</tbody></table></div>`;
+      grid.appendChild(c2);
+
+      // Card 3: Daily calorie & water economy
+      const P = STATE.CONFIG.PLAYER;
+      const kcalDayActive = Math.round(P.HUNGER_RATES_HR.sleep * 8 + P.HUNGER_RATES_HR.walk * 12 + P.HUNGER_RATES_HR.idle * 4);
+      const mlDayActive = Math.round(P.THIRST_RATES_HR.sleep * 8 + P.THIRST_RATES_HR.walk * 12 + P.THIRST_RATES_HR.idle * 4);
+      const c3 = document.createElement('div'); c3.className = 'bal-card';
+      c3.innerHTML = `<h3>Суточный бюджет выживания (8ч сон + 12ч ходьба + 4ч покой)</h3>
+        <div class="calc-box">
+          Калорий в сутки: <b>${kcalDayActive} ккал</b> (${(kcalDayActive / 2000).toFixed(2)} кг синих ягод или ${(kcalDayActive / 2800).toFixed(2)} кг жар. мяса)<br>
+          Воды в сутки: <b>${mlDayActive} мл</b> (${(mlDayActive / 1000).toFixed(2)} л чистой воды)<br>
+          Без еды в покое: <b>${(P.MAX_HUNGER / P.HUNGER_RATES_HR.idle).toFixed(1)} ч</b> • Без воды: <b>${(P.MAX_THIRST / P.THIRST_RATES_HR.idle).toFixed(1)} ч</b><br>
+          Бодрость в покое: <b>${(P.MAX_WAKE / P.WAKE_RATES_HR.idle).toFixed(1)} ч</b> • Бег до истощения: <b>${(P.MAX_WAKE / P.WAKE_RATES_HR.sprint).toFixed(1)} ч</b>
+        </div>`;
+      grid.appendChild(c3);
+
+      // Card 4: Power generation vs machine consumption
+      const E = STATE.CONFIG.ENERGY;
+      const c4 = document.createElement('div'); c4.className = 'bal-card';
+      c4.innerHTML = `<h3>Энергетический баланс (EU/с)</h3>
+        <div class="calc-box">
+          <b>Генерация:</b> Солн. панель +${E.SOLAR_PANEL_MAX_EU} • Крыша +${E.ROOF_SOLAR_MAX_EU} • Генератор +${E.COAL_GEN_OUTPUT_EU} • Кристал. +180 EU/с<br>
+          <b>Основные потребители:</b> Лампа ${E.LAMP_CONSUME_EU} • УФ ${E.UV_LAMP_CONSUME_EU} • Холод. ${E.FRIDGE_CONSUME_EU} • Насос ${E.OFFSHORE_PUMP_EU} • Очист. ${E.WATER_PURIFIER_EU} • Бур ${E.DRILL_CONSUME_EU} • НПЗ ${E.OIL_REFINERY_EU} • Автодок 35 • Маяк <b>150 EU/с</b><br>
+          <b>АКБ:</b> ${E.BATTERY_CAPACITY_EU} EU (держит 1 Бур ${Math.round(E.BATTERY_CAPACITY_EU / E.DRILL_CONSUME_EU)} реал. сек)
+        </div>`;
+      grid.appendChild(c4);
+
+      box.appendChild(grid);
+    }
+
+    function renderScienceTab(box) {
+      const calcCard = document.createElement('div'); calcCard.className = 'bal-card';
+      const cpuIds = ['cpu_t1', 'cpu_t2', 'cpu_t3', 'cpu_t4', 'cpu_t5'].filter(id => STATE.CATALOG[id]);
+      calcCard.innerHTML = `<h3>Калькулятор кластера (ПК + Серверные стойки • 1 Гц = 1 Б/мин)</h3>
+        <div class="form-grid" style="grid-template-columns:repeat(4,1fr)">
+          <div class="field"><label>Процессоры</label><select id="sc-cpu">${cpuIds.map(id => `<option value="${id}">${esc(STATE.CATALOG[id].name)}</option>`).join('')}</select></div>
+          <div class="field"><label>Кол-во CPU (шт)</label><input id="sc-cnt" type="number" min="1" max="200" value="10"/></div>
+          <div class="field"><label>Темп. биома (°C)</label><input id="sc-temp" type="number" step="5" min="-250" max="100" value="-80"/></div>
+          <div class="field"><label>Охлаждение</label><select id="sc-cool"><option value="air">1. Воздушное</option><option value="water">2. Водяное</option><option value="cryo" selected>3. Хладагент</option></select></div>
+        </div>
+        <div class="calc-box" id="sc-out"></div>`;
+      const updSci = () => {
+        const cpu = STATE.CATALOG[calcCard.querySelector('#sc-cpu').value] || { hz: 10, euPerSec: 4, heatW: 8 };
+        const cnt = Math.max(1, parseInt(calcCard.querySelector('#sc-cnt').value, 10) || 1);
+        const t = parseFloat(calcCard.querySelector('#sc-temp').value) || 20;
+        const cool = calcCard.querySelector('#sc-cool').value;
+        const rawHz = cnt * (cpu.hz || 10), heatW = cnt * (cpu.heatW || 8);
+        const capW = cool === 'cryo' ? (2800 + Math.round(Math.max(0, 24 - t) * 6.0))
+          : cool === 'water' ? (450 + Math.round(Math.max(0, 24 - t) * 3.5))
+          : Math.max(12, Math.round(45 + Math.max(0, 24 - t) * 4.8 - Math.max(0, t - 28) * 1.4));
+        const thr = heatW <= 0 ? 1 : Math.min(1, capW / heatW);
+        const effHz = Math.floor(rawHz * thr), eu = 10 + cnt * (cpu.euPerSec || 4) + (cool === 'cryo' ? 25 : 0);
+        const fmtT = b => { const h = b / Math.max(1, effHz * 60); return h >= 2880 ? `${(h / 2880).toFixed(2)} лет` : h >= 720 ? `${(h / 720).toFixed(1)} мес.` : h >= 24 ? `${(h / 24).toFixed(1)} дн.` : `${h.toFixed(1)} ч`; };
+        calcCard.querySelector('#sc-out').innerHTML = `
+          <b>Итоговая частота:</b> <span style="color:${thr < 1 ? '#f87171' : '#4ade80'}">${formatHz(effHz)}</span> (${formatBytes(effHz)}/мин • Троттлинг: ${Math.round(thr * 100)}%) • <b>Питание:</b> ${eu} EU/с<br>
+          <b>Тепло:</b> ${heatW} / ${capW} Вт при ${t}°C • <b>Скорость в сутки:</b> ${formatBytes(effHz * 1440)}/сут • <b>За год (120 дн):</b> ${formatBytes(effHz * 172800)}<br>
+          <b>Примеры сроков:</b> 90 КБ (Т4) = <b>${fmtT(90000)}</b> • 120 МБ (3D-принтер) = <b>${fmtT(120e6)}</b> • 2.4 ГБ (Квантовый маяк) = <b>${fmtT(2.4e9)}</b>`;
+      };
+      calcCard.querySelectorAll('input,select').forEach(el => el.oninput = el.onchange = updSci);
+      box.appendChild(calcCard);
+      updSci();
+
+      const cpuCard = document.createElement('div'); cpuCard.className = 'bal-card';
+      cpuCard.innerHTML = `<h3>Процессоры Т1–Т5 (редактирование параметров)</h3><div class="table-wrap"><table class="bal-table"><thead><tr><th>Процессор</th><th>Частота (Гц)</th><th>Потребление (EU/с)</th><th>Тепло (Вт)</th><th>Гц / EU</th></tr></thead><tbody></tbody></table></div>`;
+      for (const id of cpuIds) {
+        const it = STATE.CATALOG[id], tr = document.createElement('tr');
+        tr.innerHTML = `<td><b>${esc(it.name)}</b></td><td><input type="number" step="10" value="${it.hz}" data-k="hz"/></td><td><input type="number" step="2" value="${it.euPerSec}" data-k="euPerSec"/></td><td><input type="number" step="2" value="${it.heatW}" data-k="heatW"/></td><td class="eff-c">${(it.hz / Math.max(1, it.euPerSec)).toFixed(2)}</td>`;
+        tr.querySelectorAll('input').forEach(inp => inp.onchange = () => { it[inp.dataset.k] = parseFloat(inp.value) || 1; tr.querySelector('.eff-c').textContent = (it.hz / Math.max(1, it.euPerSec)).toFixed(2); saveState(); updSci(); });
+        cpuCard.querySelector('tbody').appendChild(tr);
+      }
+      box.appendChild(cpuCard);
+    }
+
+    function renderPlayerTab(box) {
+      const P = STATE.CONFIG.PLAYER, C = STATE.CONFIG;
+      const grid = document.createElement('div'); grid.className = 'bal-grid';
+
+      const liveCalc = document.createElement('div'); liveCalc.className = 'calc-box';
+      const updateCalc = () => {
+        liveCalc.innerHTML = `<b>Расчёт автономности персонажа:</b><br>
+          • Голод (${P.MAX_HUNGER} ккал): Сон <b>${(P.MAX_HUNGER / P.HUNGER_RATES_HR.sleep).toFixed(1)}ч</b> | Покой <b>${(P.MAX_HUNGER / P.HUNGER_RATES_HR.idle).toFixed(1)}ч</b> | Шаг <b>${(P.MAX_HUNGER / P.HUNGER_RATES_HR.walk).toFixed(1)}ч</b> | Бег <b>${(P.MAX_HUNGER / P.HUNGER_RATES_HR.sprint).toFixed(1)}ч</b><br>
+          • Жажда (${P.MAX_THIRST} мл): Сон <b>${(P.MAX_THIRST / P.THIRST_RATES_HR.sleep).toFixed(1)}ч</b> | Покой <b>${(P.MAX_THIRST / P.THIRST_RATES_HR.idle).toFixed(1)}ч</b> | Шаг <b>${(P.MAX_THIRST / P.THIRST_RATES_HR.walk).toFixed(1)}ч</b> | Бег <b>${(P.MAX_THIRST / P.THIRST_RATES_HR.sprint).toFixed(1)}ч</b><br>
+          • Бодрость (${P.MAX_WAKE}%): Покой <b>${(P.MAX_WAKE / P.WAKE_RATES_HR.idle).toFixed(1)}ч</b> | Шаг <b>${(P.MAX_WAKE / P.WAKE_RATES_HR.walk).toFixed(1)}ч</b> | Бег <b>${(P.MAX_WAKE / P.WAKE_RATES_HR.sprint).toFixed(1)}ч</b> | Полный сон <b>${(P.MAX_WAKE / P.WAKE_RATES_HR.sleepGain).toFixed(1)}ч</b>`;
+      };
+      box.appendChild(liveCalc);
+
+      const mkCard = (title, fn) => {
+        const c = document.createElement('div'); c.className = 'bal-card';
+        c.innerHTML = `<h3>${title}</h3><div class="form-grid"></div>`;
+        fn(c.querySelector('.form-grid'));
+        grid.appendChild(c);
+      };
+
+      mkCard('Базовые статы, скорость и вес', g => {
+        bindCfgNum(g, 'Макс. HP', P, 'MAX_HP', 5, updateCalc);
+        bindCfgNum(g, 'Пассив. реген HP/с', P, 'PASSIVE_REGEN_PER_SEC', 0.05);
+        bindCfgNum(g, 'Макс. голод (ккал)', P, 'MAX_HUNGER', 100, updateCalc);
+        bindCfgNum(g, 'Макс. жажда (мл)', P, 'MAX_THIRST', 100, updateCalc);
+        bindCfgNum(g, 'Скорость шага (км/ч)', P, 'BASE_SPEED_KMH', 0.5);
+        bindCfgNum(g, 'Скорость бега (км/ч)', P, 'SPRINT_SPEED_KMH', 0.5);
+        bindCfgNum(g, 'Мин. скор. перегруза', P, 'OVERLOAD_MIN_KMH', 0.5);
+        bindCfgNum(g, 'Баз. слотов инв.', C, 'BASE_INVENTORY_SLOTS', 1);
+        bindCfgNum(g, 'Баз. переносимый вес (кг)', C, 'BASE_CARRY_KG', 1);
+        if (C.CARRY_ZONES) { bindCfgNum(g, 'Белая зона до %', C.CARRY_ZONES, 'WHITE_MAX_PCT', 5); bindCfgNum(g, 'Жёлтая зона до %', C.CARRY_ZONES, 'YELLOW_MAX_PCT', 5); }
+        if (C.COMBAT) { bindCfgNum(g, 'Дальность мобов (м)', C.COMBAT, 'MOB_MELEE_RANGE_M', 0.1); bindCfgNum(g, 'Мин. замедл. удара', C.COMBAT, 'HIT_SLOW_MIN_PCT', 0.05); }
+      });
+
+      mkCard('Расход голода (ккал / игр. час)', g => {
+        for (const [k, lbl] of [['sleep', 'Сон'], ['idle', 'Покой'], ['walk', 'Шаг'], ['sprint', 'Бег'], ['overloadWalk', 'Перегруз'], ['freezingExtra', 'Холод (+)'], ['healingExtra', 'Реген (+)']]) {
+          bindCfgNum(g, lbl, P.HUNGER_RATES_HR, k, 5, updateCalc);
+        }
+      });
+
+      mkCard('Расход жажды (мл / игр. час)', g => {
+        for (const [k, lbl] of [['sleep', 'Сон'], ['idle', 'Покой'], ['walk', 'Шаг'], ['sprint', 'Бег'], ['overloadWalk', 'Перегруз'], ['overheatExtra', 'Перегрев (+)']]) {
+          bindCfgNum(g, lbl, P.THIRST_RATES_HR, k, 5, updateCalc);
+        }
+      });
+
+      mkCard('Бодрость (%/ч), комфорт и бой', g => {
+        for (const [k, lbl] of [['idle', 'Покой'], ['walk', 'Шаг'], ['sprint', 'Бег'], ['overloadWalk', 'Перегруз'], ['tempStressExtra', 'Стресс °C'], ['sleepGain', 'Восст. во сне']]) {
+          bindCfgNum(g, lbl, P.WAKE_RATES_HR, k, 0.5, updateCalc);
+        }
+        bindCfgNum(g, 'Комфорт мин. °C', P, 'COMFORT_TEMP_MIN', 1);
+        bindCfgNum(g, 'Комфорт макс. °C', P, 'COMFORT_TEMP_MAX', 1);
+        bindCfgNum(g, 'Урон кулака', P, 'FIST_DAMAGE', 1);
+        bindCfgNum(g, 'Урон броска камня', P, 'STONE_THROW_DAMAGE', 1);
+      });
+
+      updateCalc();
+      box.appendChild(grid);
+    }
+
+    function renderEnergyTab(box) {
+      const E = STATE.CONFIG.ENERGY, DC = STATE.CONFIG.DEVICE_CHARGE;
+      const grid = document.createElement('div'); grid.className = 'bal-grid';
+
+      // Interactive Dome EU calculator
+      const calcCard = document.createElement('div'); calcCard.className = 'bal-card';
+      calcCard.innerHTML = `<h3>Калькулятор нагрузки Купола (EU/с)</h3>
+        <div class="form-grid">
+          <div class="field"><label>Радиус R (3.0–8.0 м)</label><input id="dc-r" type="number" step="0.2" min="3" max="8" value="4.0"/></div>
+          <div class="field"><label>Разница ΔT°C (|цель − улица|)</label><input id="dc-dt" type="number" step="1" min="0" max="80" value="25"/></div>
+        </div>
+        <div class="calc-box" id="dc-out"></div>`;
+      const updDomeCalc = () => {
+        const r = parseFloat(calcCard.querySelector('#dc-r').value) || 4, dt = parseFloat(calcCard.querySelector('#dc-dt').value) || 0;
+        const baseR = STATE.CONFIG.DOME.BASE_AREA_RADIUS_M || 3;
+        const scale = (r * r) / (baseR * baseR);
+        const clim = dt >= (E.DOME_CLIMATE_DEADBAND_C ?? 0.2) ? E.DOME_CLIMATE_BASE_EU * scale * dt * 3.5 : 0;
+        const tot = (E.DOME_BASE_EU || 0) + E.DOME_LAMP_EU + E.DOME_VENT_EU + clim;
+        calcCard.querySelector('#dc-out').innerHTML = `Площадь: <b>${(Math.PI * r * r).toFixed(1)} м²</b> (×${scale.toFixed(2)})<br>Климат: <b>${clim.toFixed(1)} EU/с</b> + Свет (${E.DOME_LAMP_EU}) + Вент. (${E.DOME_VENT_EU}) = <b style="color:#facc15">${tot.toFixed(1)} EU/с</b>`;
+      };
+      calcCard.querySelector('#dc-r').oninput = updDomeCalc;
+      calcCard.querySelector('#dc-dt').oninput = updDomeCalc;
+
+      const mkCard = (title, fn) => {
+        const c = document.createElement('div'); c.className = 'bal-card';
+        c.innerHTML = `<h3>${title}</h3><div class="form-grid"></div>`;
+        fn(c.querySelector('.form-grid'));
+        grid.appendChild(c);
+      };
+
+      mkCard('Генерация и хранение EU', g => {
+        bindCfgNum(g, 'Солн. панель макс. EU/с', E, 'SOLAR_PANEL_MAX_EU', 1);
+        bindCfgNum(g, 'Солн. крыша макс. EU/с', E, 'ROOF_SOLAR_MAX_EU', 1);
+        bindCfgNum(g, 'Генератор выработка EU/с', E, 'COAL_GEN_OUTPUT_EU', 5);
+        bindCfgNum(g, 'Генератор уголь кг/ч', E, 'COAL_GEN_COAL_KG_HR', 0.1);
+        bindCfgNum(g, 'Генератор дрова кг/ч', E, 'COAL_GEN_WOOD_KG_HR', 0.1);
+        bindCfgNum(g, 'Генератор топливо кг/ч', E, 'COAL_GEN_FUEL_KG_HR', 0.05);
+        bindCfgNum(g, 'Ёмкость АКБ (EU)', E, 'BATTERY_CAPACITY_EU', 500);
+        bindCfgNum(g, 'Макс. зарядка слота EU/с', E, 'CHARGER_SLOT_MAX_EU_S', 5);
+      });
+
+      mkCard('Потребление машин и Купола', g => {
+        bindCfgNum(g, 'Электролампа EU/с', E, 'LAMP_CONSUME_EU', 1);
+        bindCfgNum(g, 'УФ-лампа EU/с', E, 'UV_LAMP_CONSUME_EU', 1);
+        bindCfgNum(g, 'Холодильник EU/с', E, 'FRIDGE_CONSUME_EU', 1);
+        bindCfgNum(g, 'Водонасос база EU/с', E, 'OFFSHORE_PUMP_EU', 1);
+        bindCfgNum(g, 'Очиститель воды EU/с', E, 'WATER_PURIFIER_EU', 1);
+        bindCfgNum(g, 'Нефтенасос EU/с', E, 'PUMPJACK_EU', 1);
+        bindCfgNum(g, 'Нефтепереработчик EU/с', E, 'OIL_REFINERY_EU', 1);
+        bindCfgNum(g, 'Авто-бур EU/с', E, 'DRILL_CONSUME_EU', 1);
+        bindCfgNum(g, 'Купол климат база EU', E, 'DOME_CLIMATE_BASE_EU', 0.05, updDomeCalc);
+        bindCfgNum(g, 'Купол свет EU/с', E, 'DOME_LAMP_EU', 1, updDomeCalc);
+        bindCfgNum(g, 'Купол вент. EU/с', E, 'DOME_VENT_EU', 1, updDomeCalc);
+      });
+
+      mkCard('Переносная электроника (разряд EU/ч)', g => {
+        bindCfgNum(g, 'Ёмкость по умолч. EU', DC, 'DEFAULT_CAPACITY_EU', 100);
+        bindCfgNum(g, 'Фонарик EU/ч', DC, 'FLASHLIGHT_DRAIN_EU_HR', 5);
+        bindCfgNum(g, 'Биодатчик EU/ч', DC, 'BIO_MONITOR_DRAIN_EU_HR', 2);
+        bindCfgNum(g, 'Гейгер EU/ч', DC, 'GEIGER_DRAIN_EU_HR', 2);
+        bindCfgNum(g, 'Датчики среды EU/ч', DC, 'SENSOR_ENV_DRAIN_EU_HR', 2);
+        bindCfgNum(g, 'Сканер EU/ч', DC, 'SCANNER_DRAIN_EU_HR', 2);
+      });
+
+      // Drill loot table card
+      const drillCard = document.createElement('div'); drillCard.className = 'bal-card';
+      const rebuildDrill = () => {
+        const totW = E.DRILL_LOOT_TABLE.reduce((s, x) => s + Number(x.weight || 0), 0);
+        drillCard.innerHTML = `<h3>Таблица добычи Авто-бура (сумма весов: ${totW})</h3><div class="table-wrap"><table class="bal-table"><thead><tr><th>Ресурс</th><th>Вес</th><th>Шанс %</th></tr></thead><tbody></tbody></table></div>`;
+        const tb = drillCard.querySelector('tbody');
+        E.DRILL_LOOT_TABLE.forEach(row => {
+          const tr = document.createElement('tr');
+          const pct = totW > 0 ? ((row.weight / totW) * 100).toFixed(1) : '0.0';
+          tr.innerHTML = `<td>${esc(STATE.CATALOG[row.id]?.name || row.id)}</td><td><input type="number" min="0" step="1" value="${row.weight}"/></td><td><b>${pct}%</b></td>`;
+          tr.querySelector('input').onchange = e => { row.weight = Math.max(0, parseFloat(e.target.value) || 0); saveState(); rebuildDrill(); };
+          tb.appendChild(tr);
+        });
+      };
+      rebuildDrill();
+
+      grid.appendChild(calcCard);
+      grid.appendChild(drillCard);
+      updDomeCalc();
+      box.appendChild(grid);
+    }
+
+    function renderWorldTab(box) {
+      const C = STATE.CONFIG;
+      const grid = document.createElement('div'); grid.className = 'bal-grid';
+      const mkCard = (title, fn) => {
+        const c = document.createElement('div'); c.className = 'bal-card';
+        c.innerHTML = `<h3>${title}</h3><div class="form-grid"></div>`;
+        fn(c.querySelector('.form-grid'));
+        grid.appendChild(c);
+      };
+
+      mkCard('Время и Мир', g => {
+        bindCfgNum(g, 'Ускорение времени (×)', C, 'GAME_TIME_SCALE', 1);
+        bindCfgNum(g, 'Дней в подсезоне', C, 'DAYS_PER_SEASON', 1);
+        bindCfgNum(g, 'Дней в году', C, 'DAYS_PER_YEAR', 10);
+        bindCfgNum(g, 'Порог темноты (0–1)', C, 'DARKNESS_THRESHOLD', 0.05);
+        bindCfgNum(g, 'Макс. длит. задачи (реал. с)', C, 'REAL_TASK_CAP_SEC', 1);
+        bindCfgNum(g, 'Деспаун лута (ч)', C.LOOT, 'DESPAWN_HOURS', 2);
+      });
+
+      mkCard('Скорость добычи (кг/ч при 100%)', g => {
+        bindCfgNum(g, 'Дерево (кг/ч)', C.GATHER.BASE_KG_PER_HOUR, 'wood', 1);
+        bindCfgNum(g, 'Камень (кг/ч)', C.GATHER.BASE_KG_PER_HOUR, 'stone', 1);
+        bindCfgNum(g, 'Руда (кг/ч)', C.GATHER.BASE_KG_PER_HOUR, 'ore', 1);
+        bindCfgNum(g, 'Глина (кг/ч)', C.GATHER.BASE_KG_PER_HOUR, 'clay', 2);
+        bindCfgNum(g, 'Шаг добычи (мин)', C.GATHER, 'TICK_MINUTES', 1);
+        bindCfgNum(g, 'Макс. минут за раз', C, 'MAX_GATHER_MINUTES', 15);
+      });
+
+      mkCard('Костёр и Готовка', g => {
+        bindCfgNum(g, 'Дрова кг/ч', C.CAMPFIRE, 'BURN_KG_PER_HOUR', 0.1);
+        bindCfgNum(g, 'Уголь кг/ч', C.CAMPFIRE, 'COAL_BURN_KG_PER_HOUR', 0.05);
+        bindCfgNum(g, 'Радиус тепла (м)', C.CAMPFIRE, 'HEAT_RADIUS_M', 0.5);
+        bindCfgNum(g, 'Урон ожога HP/с', C.CAMPFIRE, 'BURN_DPS_HP', 2);
+        bindCfgNum(g, 'Порция готовки (кг)', C.COOKING, 'PORTION_KG', 0.05);
+        bindCfgNum(g, 'Минут на порцию', C.COOKING, 'PORTION_MINUTES', 0.5);
+        bindCfgNum(g, 'Кипячение (мин / л)', C.COOKING, 'WATER_BOIL_MIN_PER_L', 1);
+        bindCfgNum(g, 'Плавка слитка (мин)', C.COOKING, 'SMELT_MINUTES_PER_INGOT', 1);
+      });
+
+      mkCard('Вода, Влажность и Удушье', g => {
+        bindCfgNum(g, 'Токс. грязной воды / л', C.WATER, 'DIRTY_TOX_PER_L', 0.1);
+        bindCfgNum(g, 'Заход в воду макс. (м)', C.WATER, 'MAX_WADE_DEPTH_M', 0.2);
+        bindCfgNum(g, 'Замерзание льда °C', C.WATER, 'ICE_FREEZE_TEMP_C', 1);
+        bindCfgNum(g, 'Толстый лёд °C', C.WATER, 'ICE_THICK_TEMP_C', 1);
+        bindCfgNum(g, 'Сушка база %/ч', C.WETNESS, 'DRY_BASE_PCT_PER_HR', 2);
+        bindCfgNum(g, 'Сушка у костра +%/ч', C.WETNESS, 'DRY_FIRE_BONUS_PCT_PER_HR', 5);
+        bindCfgNum(g, 'Удушье окраина (ч)', C.SUFFOCATION, 'EDGE_HOURS', 0.5);
+        bindCfgNum(g, 'Удушье центр (мин)', C.SUFFOCATION, 'CENTER_MINUTES', 2);
+      });
+
+      mkCard('Свет и Растения', g => {
+        bindCfgNum(g, 'Мин. свет культур (0–1)', C.LIGHT, 'CROP_MIN_LIGHT', 0.05);
+        bindCfgNum(g, 'Свет костра макс.', C.LIGHT, 'CAMPFIRE_MAX_LIGHT', 0.05);
+        bindCfgNum(g, 'Свет лампы макс.', C.LIGHT, 'LAMP_MAX_LIGHT', 0.05);
+        bindCfgNum(g, 'Свет фонарика макс.', C.LIGHT, 'FLASHLIGHT_MAX_LIGHT', 0.05);
+        bindCfgNum(g, 'Налобник свет макс.', C.LIGHT, 'HEADLAMP_MAX_LIGHT', 0.05);
+        bindCfgNum(g, 'Налобник дальность (м)', C.LIGHT, 'HEADLAMP_RANGE_M', 0.5);
+        bindCfgNum(g, 'Туман войны сетка (м)', C, 'FOG_CELL_M', 1);
+        bindCfgNum(g, 'Радиус обзора тумана (м)', C, 'FOG_REVEAL_RADIUS_M', 2);
+        bindCfgNum(g, 'Рост саженца куста (ч)', C.PLANT, 'SPROUT_GROW_HOURS', 6);
+        bindCfgNum(g, 'Оптим. °C мин.', C.PLANT, 'SPROUT_TEMP_MIN', 1);
+        bindCfgNum(g, 'Оптим. °C макс.', C.PLANT, 'SPROUT_TEMP_MAX', 1);
+        bindCfgNum(g, 'Вымерзание °C', C.PLANT, 'CROP_DEATH_LOW', 1);
+      });
+
+      box.appendChild(grid);
+    }
+
+    function renderClimateTab(box) {
+      // Annual Temperature & Daylight SVG Chart
+      const chartCard = document.createElement('div'); chartCard.className = 'bal-card';
+      chartCard.innerHTML = `<h3>Годовой график температуры (°C) и светового дня (ч) — 12 подсезонов</h3><svg class="svg-chart" id="season-chart"></svg>`;
+      box.appendChild(chartCard);
+
+      const drawChart = () => {
+        const svg = chartCard.querySelector('#season-chart');
+        const W = 860, H = 220, padL = 42, padR = 20, padT = 20, padB = 34;
+        const n = STATE.SEASONS.length;
+        const xOf = i => padL + (i / Math.max(1, n - 1)) * (W - padL - padR);
+        const yTemp = t => padT + ((35 - t) / 55) * (H - padT - padB); // -20..+35°C
+        const ptsMax = [], ptsMin = [], ptsBase = [], labels = [];
+        STATE.SEASONS.forEach((s, i) => {
+          const x = xOf(i);
+          ptsMax.push(`${x.toFixed(1)},${yTemp(s.baseTemp + s.amp).toFixed(1)}`);
+          ptsMin.push(`${x.toFixed(1)},${yTemp(s.baseTemp - s.amp).toFixed(1)}`);
+          ptsBase.push(`${x.toFixed(1)},${yTemp(s.baseTemp).toFixed(1)}`);
+          labels.push(`<text x="${x.toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#94a3b8" font-size="10">${esc(s.monthAnalog || s.name.slice(0, 6))}</text>`);
+        });
+        const y0 = yTemp(0).toFixed(1);
+        const polyArea = [...ptsMax, ...ptsMin.slice().reverse()].join(' ');
+        svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+        svg.innerHTML = `
+          <line x1="${padL}" y1="${y0}" x2="${W - padR}" y2="${y0}" stroke="#38bdf8" stroke-dasharray="4 4" opacity="0.5"/>
+          <text x="8" y="${y0}" fill="#7dd3fc" font-size="10">0°C</text>
+          <text x="8" y="${yTemp(25).toFixed(1)}" fill="#fb923c" font-size="10">+25°</text>
+          <text x="8" y="${yTemp(-15).toFixed(1)}" fill="#93c5fd" font-size="10">-15°</text>
+          <polygon points="${polyArea}" fill="rgba(250, 204, 21, 0.14)"/>
+          <polyline points="${ptsMax.join(' ')}" fill="none" stroke="#fb923c" stroke-width="1.6"/>
+          <polyline points="${ptsBase.join(' ')}" fill="none" stroke="#facc15" stroke-width="2.4"/>
+          <polyline points="${ptsMin.join(' ')}" fill="none" stroke="#38bdf8" stroke-width="1.6"/>
+          ${labels.join('')}`;
+      };
+
+      // Seasons table
+      const tw = document.createElement('div'); tw.className = 'table-wrap';
+      tw.innerHTML = `<table class="bal-table"><thead><tr><th>Подсезон</th><th>Аналог</th><th>База °C</th><th>Амплитуда ±°C</th><th>Рассвет (ч)</th><th>Закат (ч)</th><th>Свет. день</th></tr></thead><tbody></tbody></table>`;
+      const tb = tw.querySelector('tbody');
+      STATE.SEASONS.forEach(s => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td><b>${esc(s.name)}</b></td><td>${esc(s.monthAnalog || '')}</td>
+          <td><input type="number" step="0.5" value="${s.baseTemp}" data-k="baseTemp"/></td>
+          <td><input type="number" step="0.5" value="${s.amp}" data-k="amp"/></td>
+          <td><input type="number" step="0.25" value="${s.sunrise}" data-k="sunrise"/></td>
+          <td><input type="number" step="0.25" value="${s.sunset}" data-k="sunset"/></td>
+          <td class="dl-cell">${(s.sunset - s.sunrise).toFixed(1)} ч</td>`;
+        tr.querySelectorAll('input').forEach(inp => {
+          inp.onchange = () => {
+            s[inp.dataset.k] = parseFloat(inp.value) || 0;
+            tr.querySelector('.dl-cell').textContent = `${(s.sunset - s.sunrise).toFixed(1)} ч`;
+            saveState(); drawChart();
+          };
+        });
+        tb.appendChild(tr);
+      });
+      box.appendChild(tw);
+      drawChart();
+
+      // Sky & Wind tables
+      const g2 = document.createElement('div'); g2.className = 'bal-grid';
+      const cSky = document.createElement('div'); cSky.className = 'bal-card';
+      cSky.innerHTML = `<h3>Типы неба (SKY_TYPES)</h3><div class="table-wrap"><table class="bal-table"><thead><tr><th>Небо</th><th>Δ°C</th><th>Свет ×</th><th>Влажн.</th><th>Вес</th></tr></thead><tbody></tbody></table></div>`;
+      Object.values(STATE.SKY_TYPES).forEach(sk => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${esc(sk.label)}</td><td><input type="number" step="0.5" value="${sk.tempDelta}" data-k="tempDelta"/></td><td><input type="number" step="0.05" value="${sk.lightMult}" data-k="lightMult"/></td><td><input type="number" step="0.05" value="${sk.humidity}" data-k="humidity"/></td><td><input type="number" step="1" value="${sk.weight}" data-k="weight"/></td>`;
+        tr.querySelectorAll('input').forEach(i => { i.onchange = () => { sk[i.dataset.k] = parseFloat(i.value) || 0; saveState(); }; });
+        cSky.querySelector('tbody').appendChild(tr);
+      });
+      g2.appendChild(cSky);
+
+      const cWind = document.createElement('div'); cWind.className = 'bal-card';
+      cWind.innerHTML = `<h3>Уровни ветра (WIND_LEVELS)</h3><div class="table-wrap"><table class="bal-table"><thead><tr><th>Ветер</th><th>Δ°C</th><th>Среда ×</th><th>Штраф хода</th><th>Вес</th></tr></thead><tbody></tbody></table></div>`;
+      STATE.WIND_LEVELS.forEach(w => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${esc(w.label)}</td><td><input type="number" step="0.2" value="${w.tempDelta}" data-k="tempDelta"/></td><td><input type="number" step="0.05" value="${w.envMult}" data-k="envMult"/></td><td><input type="number" step="0.02" value="${w.movePenalty}" data-k="movePenalty"/></td><td><input type="number" step="1" value="${w.weight}" data-k="weight"/></td>`;
+        tr.querySelectorAll('input').forEach(i => { i.onchange = () => { w[i.dataset.k] = parseFloat(i.value) || 0; saveState(); }; });
+        cWind.querySelector('tbody').appendChild(tr);
+      });
+      g2.appendChild(cWind);
+      box.appendChild(g2);
+    }
+
+    function renderBiomesTab(box) {
+      const tw = document.createElement('div'); tw.className = 'table-wrap';
+      tw.innerHTML = `<table class="bal-table"><thead><tr><th>Биом</th><th>Экстр.</th><th>Δ°C</th><th>Влажн.</th><th>Ветер ×</th><th>Вода</th><th>Озёра</th><th>Нефть</th><th>Ульи</th><th>Угрозы (край→центр)</th></tr></thead><tbody></tbody></table>`;
+      const tb = tw.querySelector('tbody');
+      Object.values(STATE.BIOMES).forEach(b => {
+        const hz = b.hazards || {};
+        const hTags = [];
+        if (hz.dustRange) hTags.push(`Пыль ${hz.dustRange[0]}–${hz.dustRange[1]}`);
+        if (hz.toxRange) hTags.push(`Токс ${hz.toxRange[0]}–${hz.toxRange[1]}`);
+        if (hz.acidRange) hTags.push(`Кисл ${hz.acidRange[0]}–${hz.acidRange[1]}${hz.acidRain ? ' +дождь' : ''}`);
+        if (hz.radRange) hTags.push(`Рад ${hz.radRange[0]}–${hz.radRange[1]}`);
+        if (hz.magmaTempRange) hTags.push(`Магма +${hz.magmaTempRange[0]}..+${hz.magmaTempRange[1]}°C`);
+        if (hz.cryoTempRange) hTags.push(`Крио ${hz.cryoTempRange[0]}..${hz.cryoTempRange[1]}°C`);
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${b.mapColor};margin-right:6px"></span><b>${esc(b.name)}</b></td>
+          <td>${b.isExtreme ? '<span class="tag tag-t6">ДА</span>' : 'нет'}</td>
+          <td><input type="number" step="1" value="${b.tempOffset}" data-k="tempOffset"/></td>
+          <td><input type="number" step="0.05" value="${b.humidity}" data-k="humidity"/></td>
+          <td><input type="number" step="0.05" value="${b.windMult}" data-k="windMult"/></td>
+          <td>${esc(b.waterType)}</td>
+          <td><input type="number" step="0.05" value="${b.pondChance}" data-k="pondChance"/></td>
+          <td><input type="number" step="0.05" value="${b.oilPoolChance}" data-k="oilPoolChance"/></td>
+          <td><input type="number" step="0.05" value="${b.hiveChance}" data-k="hiveChance"/></td>
+          <td style="font-size:11px;color:var(--amber)">${hTags.join(', ') || '—'}</td>`;
+        tr.querySelectorAll('input').forEach(i => { i.onchange = () => { b[i.dataset.k] = parseFloat(i.value) || 0; saveState(); }; });
+        tb.appendChild(tr);
+      });
+      box.appendChild(tw);
+    }
+
+    function renderFloraTab(box) {
+      const grid = document.createElement('div'); grid.className = 'bal-grid';
+
+      // Crops
+      const c1 = document.createElement('div'); c1.className = 'bal-card';
+      c1.innerHTML = `<h3>С/х культуры (CROPS)</h3><div class="table-wrap"><table class="bal-table"><thead><tr><th>Культура</th><th>Рост (ч)</th><th>Урожай кг</th><th>Ккал / сут</th></tr></thead><tbody></tbody></table></div>`;
+      Object.values(STATE.CROPS).forEach(cr => {
+        const kcalKg = STATE.CATALOG[cr.output]?.eat?.kcalPerKg || 0;
+        const avgKg = (cr.yieldKg[0] + cr.yieldKg[1]) / 2;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td><b>${esc(cr.name)}</b></td><td><input type="number" step="6" value="${cr.growHours}"/></td><td>${cr.yieldKg[0]}–${cr.yieldKg[1]}</td><td>${kcalKg ? Math.round((avgKg * kcalKg) / (cr.growHours / 24)) : 'сырьё'}</td>`;
+        tr.querySelector('input').onchange = e => { cr.growHours = Math.max(1, parseFloat(e.target.value) || 24); saveState(); renderBalanceStudio(); };
+        c1.querySelector('tbody').appendChild(tr);
+      });
+      grid.appendChild(c1);
+
+      // Monsters
+      const c2 = document.createElement('div'); c2.className = 'bal-card';
+      c2.innerHTML = `<h3>Монстры (MONSTER_TYPES)</h3><div class="table-wrap"><table class="bal-table"><thead><tr><th>Монстр</th><th>HP</th><th>Урон</th><th>КД (с)</th><th>DPS</th><th>Броня</th></tr></thead><tbody></tbody></table></div>`;
+      Object.values(STATE.MONSTER_TYPES).forEach(m => {
+        const avgD = (m.damageRange[0] + m.damageRange[1]) / 2;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td><b>${esc(m.name)}</b></td><td>${m.hpRange[0]}–${m.hpRange[1]}</td><td>${m.damageRange[0]}–${m.damageRange[1]}</td><td><input type="number" step="0.05" value="${m.attackCd}" data-k="attackCd"/></td><td><b>${(avgD / m.attackCd).toFixed(1)}</b></td><td><input type="number" step="0.5" value="${m.baseArmor}" data-k="baseArmor"/></td>`;
+        tr.querySelectorAll('input').forEach(i => { i.onchange = () => { m[i.dataset.k] = parseFloat(i.value) || 0; saveState(); renderBalanceStudio(); }; });
+        c2.querySelector('tbody').appendChild(tr);
+      });
+      grid.appendChild(c2);
+
+      // Animals
+      const c3 = document.createElement('div'); c3.className = 'bal-card';
+      c3.innerHTML = `<h3>Животные (ANIMALS)</h3><div class="table-wrap"><table class="bal-table"><thead><tr><th>Животное</th><th>Поведение</th><th>HP</th><th>Скор. км/ч</th><th>Урон</th><th>Добыча</th></tr></thead><tbody></tbody></table></div>`;
+      Object.values(STATE.ANIMALS).forEach(a => {
+        const lootStr = Object.entries(a.loot || {}).map(([k, v]) => `${STATE.CATALOG[k]?.name || k}: ${Array.isArray(v) ? v.join('–') : v}`).join(', ');
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td><b>${esc(a.name)}</b></td><td>${esc(a.behavior)}</td><td>${a.hpRange[0]}–${a.hpRange[1]}</td><td>${a.speedKmhRange[0]}–${a.speedKmhRange[1]}</td><td>${a.damageRange[0]}–${a.damageRange[1]}</td><td style="font-size:11px;color:var(--muted)">${esc(lootStr)}</td>`;
+        c3.querySelector('tbody').appendChild(tr);
+      });
+      grid.appendChild(c3);
+
+      // Bushes + Mushrooms + Exotic + Crystals
+      const c4 = document.createElement('div'); c4.className = 'bal-card';
+      c4.innerHTML = `<h3>Кусты, Грибы, Экзотика и Кристаллы</h3><div class="table-wrap"><table class="bal-table"><thead><tr><th>Вид</th><th>Рост (ч)</th><th>Выход / Цикл</th></tr></thead><tbody></tbody></table></div>`;
+      const addBioRow = (obj, outLabel) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td><b>${esc(obj.name)}</b></td><td><input type="number" step="6" value="${obj.growHours}"/></td><td style="font-size:11px;color:var(--muted)">${esc(outLabel)}</td>`;
+        tr.querySelector('input').onchange = e => { obj.growHours = Math.max(1, parseFloat(e.target.value) || 24); saveState(); };
+        c4.querySelector('tbody').appendChild(tr);
+      };
+      Object.values(STATE.BUSH_SPECIES).forEach(b => addBioRow(b, `Плодоношение каждые ${b.fruitHours}ч`));
+      Object.values(STATE.MUSHROOMS).forEach(m => addBioRow(m, `${STATE.CATALOG[m.output]?.name}: ${m.yieldKg.join('–')} кг (0% света)`));
+      Object.entries(STATE.EXOTIC_PLANTS).forEach(([k, ex]) => { const o = EXOTIC_OUT[k]; addBioRow(ex, o ? `${STATE.CATALOG[o[0]]?.name}: ${o[1]}` : ''); });
+      Object.entries(STATE.CRYSTALS).forEach(([k, cr]) => { const o = CRYSTAL_OUT[k]; addBioRow(cr, o ? `${STATE.CATALOG[o[0]]?.name}: ${o[1]} (корм: ${STATE.CATALOG[cr.feedItem]?.name})` : ''); });
+      grid.appendChild(c4);
+
+      box.appendChild(grid);
+    }
+
+    let masterTableSub = 'recipes';
+    function renderMasterTablesTab(box) {
+      const bar = document.createElement('div');
+      bar.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+      bar.innerHTML = `
+        <button class="btn btn-sm ${masterTableSub === 'recipes' ? 'btn-primary' : ''}" data-mt="recipes">Рецепты (${STATE.RECIPES.length})</button>
+        <button class="btn btn-sm ${masterTableSub === 'structures' ? 'btn-primary' : ''}" data-mt="structures">Структуры (${Object.keys(STATE.STRUCTURE_DEFS).length})</button>
+        <button class="btn btn-sm ${masterTableSub === 'research' ? 'btn-primary' : ''}" data-mt="research">Исследования (${STATE.RESEARCH_TREE.length})</button>
+        <button class="btn btn-sm ${masterTableSub === 'items' ? 'btn-primary' : ''}" data-mt="items">Все предметы (${Object.keys(STATE.CATALOG).length})</button>
+        <input id="mt-filter" type="text" placeholder="Фильтр по названию..." style="margin-left:auto;background:#101318;border:1px solid var(--border);color:#fff;padding:4px 8px;border-radius:4px;font-size:12px;width:220px"/>`;
+      bar.querySelectorAll('[data-mt]').forEach(b => b.onclick = () => { masterTableSub = b.dataset.mt; renderBalanceStudio(); });
+      box.appendChild(bar);
+
+      const tw = document.createElement('div'); tw.className = 'table-wrap';
+      box.appendChild(tw);
+
+      const renderTable = (q = '') => {
+        const ql = q.trim().toLowerCase();
+        if (masterTableSub === 'recipes') {
+          const rows = STATE.RECIPES.filter(r => !ql || (STATE.CATALOG[r.output]?.name || r.id).toLowerCase().includes(ql));
+          tw.innerHTML = `<table class="bal-table"><thead><tr><th>Предмет</th><th>Тир</th><th>Станция</th><th>Выход</th><th>Мин</th><th>Ингредиенты</th><th>Полное сырьё (BOM)</th></tr></thead><tbody></tbody></table>`;
+          const tb = tw.querySelector('tbody');
+          for (const r of rows) {
+            const it = STATE.CATALOG[r.output], bom = computeRawBOM('item', r.output);
+            const ingS = Object.entries(r.ingredients || {}).map(([k, v]) => `${STATE.CATALOG[k]?.name || k}: ${fmtNum(v)}`).join(', ');
+            const bomS = Object.entries(bom.raw).map(([k, v]) => `${STATE.CATALOG[k]?.name || k}: ${fmtNum(v)}`).join(', ');
+            const tr = document.createElement('tr');
+            tr.innerHTML = `<td style="cursor:pointer;color:var(--accent)" data-open="item:${r.output}"><b>${esc(it?.name || r.output)}</b>${r.overridesId ? ' ⚡' : ''}</td>
+              <td><span class="tag tag-t${getItemTier(r.output)}">Т${getItemTier(r.output)}</span></td>
+              <td>${esc(STATION_META[r.station]?.label || r.station)}</td>
+              <td><input type="number" step="0.1" value="${r.amount}" data-f="amount"/></td>
+              <td><input type="number" step="1" value="${r.gameMinutes}" data-f="gameMinutes"/></td>
+              <td style="font-size:11px">${esc(ingS)}</td>
+              <td style="font-size:11px;color:var(--muted)">${esc(bomS)}</td>`;
+            tr.querySelector('[data-open]').onclick = () => selectNode(`item:${r.output}`, false);
+            tr.querySelectorAll('input').forEach(inp => inp.onchange = () => { r[inp.dataset.f] = parseFloat(inp.value) || 0; saveState(); });
+            tb.appendChild(tr);
+          }
+        } else if (masterTableSub === 'structures') {
+          const rows = Object.values(STATE.STRUCTURE_DEFS).filter(s => !ql || s.name.toLowerCase().includes(ql));
+          tw.innerHTML = `<table class="bal-table"><thead><tr><th>Структура</th><th>Тир</th><th>Стройка (мин)</th><th>Этапы строительства</th><th>Полное сырьё (BOM)</th></tr></thead><tbody></tbody></table>`;
+          const tb = tw.querySelector('tbody');
+          for (const s of rows) {
+            const bom = computeRawBOM('structure', s.kind);
+            const stS = (s.steps || []).map(x => `${STATE.CATALOG[x.id]?.name || x.id}: ${fmtNum(x.amount)}`).join(', ');
+            const bomS = Object.entries(bom.raw).map(([k, v]) => `${STATE.CATALOG[k]?.name || k}: ${fmtNum(v)}`).join(', ');
+            const tr = document.createElement('tr');
+            tr.innerHTML = `<td style="cursor:pointer;color:var(--orange)" data-open="struct:${s.kind}"><b>${esc(s.name)}</b></td>
+              <td><span class="tag tag-t${getStructTier(s)}">Т${getStructTier(s)}</span></td>
+              <td><input type="number" step="5" value="${s.buildMinutes || 0}"/></td>
+              <td style="font-size:11px">${esc(stS || '—')}</td>
+              <td style="font-size:11px;color:var(--muted)">${esc(bomS || '—')}</td>`;
+            tr.querySelector('[data-open]').onclick = () => selectNode(`struct:${s.kind}`, false);
+            tr.querySelector('input').onchange = e => { s.buildMinutes = parseFloat(e.target.value) || 0; saveState(); };
+            tb.appendChild(tr);
+          }
+        } else if (masterTableSub === 'research') {
+          const rows = STATE.RESEARCH_TREE.filter(r => !ql || r.name.toLowerCase().includes(ql));
+          tw.innerHTML = `<table class="bal-table"><thead><tr><th>Исследование</th><th>Тир</th><th>Станция</th><th>Объём (Байт)</th><th>Мин. Гц</th><th>Стоимость (cost)</th></tr></thead><tbody></tbody></table>`;
+          const tb = tw.querySelector('tbody');
+          for (const r of rows) {
+            const bVal = r.bytes || Math.round((r.gameHours || 1) * 60), hzVal = r.minHz || 1;
+            const stLbl = r.requiresAiCore || r.tableLevel >= 4 ? 'ИИ-Ядро' : r.tableLevel >= 3 ? 'ПК' : 'Стол 1 Гц';
+            const costS = Object.entries(r.cost || {}).map(([k, v]) => `${STATE.CATALOG[k]?.name || k}: ${fmtNum(v)}`).join(', ');
+            const tr = document.createElement('tr');
+            tr.innerHTML = `<td style="cursor:pointer;color:var(--purple)" data-open="res:${r.id}"><b>${esc(r.name)}</b></td>
+              <td><span class="tag tag-t${r.tier}">Т${r.tier}</span></td>
+              <td>${stLbl}</td>
+              <td><input type="number" step="60" style="width:92px" value="${bVal}" data-k="bytes"/> <span style="font-size:10px;color:var(--muted)">${formatBytes(bVal)}</span></td>
+              <td><input type="number" step="10" value="${hzVal}" data-k="minHz"/></td>
+              <td style="font-size:11px">${esc(costS)}</td>`;
+            tr.querySelector('[data-open]').onclick = () => selectNode(`res:${r.id}`, false);
+            tr.querySelectorAll('input').forEach(inp => inp.onchange = () => { r[inp.dataset.k] = Math.max(1, Math.round(parseFloat(inp.value) || 1)); saveState(); });
+            tb.appendChild(tr);
+          }
+        } else {
+          const rows = Object.values(STATE.CATALOG).filter(it => !ql || it.name.toLowerCase().includes(ql) || it.id.toLowerCase().includes(ql));
+          tw.innerHTML = `<table class="bal-table"><thead><tr><th>Предмет</th><th>ID</th><th>Тип</th><th>Вес</th><th>Ед.</th><th>Ключевые статы</th></tr></thead><tbody></tbody></table>`;
+          const tb = tw.querySelector('tbody');
+          for (const it of rows) {
+            const stats = [];
+            if (it.eat?.kcalPerKg) stats.push(`${it.eat.kcalPerKg} ккал/кг`);
+            if (it.eat?.mlPerKg) stats.push(`${it.eat.mlPerKg} мл/кг`);
+            if (it.damage) stats.push(`Урон ${it.damage}`);
+            if (it.armorBonus) stats.push(`Броня +${it.armorBonus}`);
+            if (it.coldComfortBonus) stats.push(`Холод -${it.coldComfortBonus}°`);
+            if (it.heatComfortBonus) stats.push(`Жара +${it.heatComfortBonus}°`);
+            if (it.backpackSlots) stats.push(`+${it.backpackSlots} сл. (${it.weightSoftKg}/${it.weightHardKg} кг)`);
+            const tr = document.createElement('tr');
+            tr.innerHTML = `<td style="cursor:pointer;color:var(--accent)" data-open="item:${it.id}"><b>${esc(it.name)}</b></td>
+              <td><code>${esc(it.id)}</code></td><td>${esc(it.type)}</td>
+              <td><input type="number" step="0.05" value="${it.weight}"/></td><td>${esc(it.unit)}</td>
+              <td style="font-size:11px;color:var(--muted)">${esc(stats.join(' • ') || '—')}</td>`;
+            tr.querySelector('[data-open]').onclick = () => selectNode(`item:${it.id}`, false);
+            tr.querySelector('input').onchange = e => { it.weight = parseFloat(e.target.value) || 0; saveState(); };
+            tb.appendChild(tr);
+          }
+        }
+      };
+      bar.querySelector('#mt-filter').oninput = e => renderTable(e.target.value);
+      renderTable('');
+    }
+
+    /* =========================================================================
+       9. EXPORT / IMPORT MODPACK & DIFF GENERATOR
+       ========================================================================= */
+    function computeObjDiff(orig, cur) {
+      if (orig === cur) return undefined;
+      if (!orig || !cur || typeof orig !== 'object' || typeof cur !== 'object' || Array.isArray(orig) || Array.isArray(cur)) {
+        return JSON.stringify(orig) === JSON.stringify(cur) ? undefined : cur;
+      }
+      const out = {};
+      for (const k of new Set([...Object.keys(orig), ...Object.keys(cur)])) {
+        const d = computeObjDiff(orig[k], cur[k]);
+        if (d !== undefined) out[k] = d;
+      }
+      return Object.keys(out).length ? out : undefined;
+    }
+
+    function buildModPackObject() {
+      const pack = {};
+      const cfgDiff = computeObjDiff(ORIGINAL.CONFIG, STATE.CONFIG);
+      if (cfgDiff) pack.config = cfgDiff;
+
+      for (const [stateKey, regCat] of [
+        ['CATALOG', 'items'], ['STRUCTURE_DEFS', 'structures'], ['BIOMES', 'biomes'],
+        ['SKY_TYPES', 'skyTypes'], ['BUSH_SPECIES', 'bushSpecies'], ['CROPS', 'crops'],
+        ['MUSHROOMS', 'mushrooms'], ['EXOTIC_PLANTS', 'exoticPlants'], ['CRYSTALS', 'crystals'],
+        ['ANIMALS', 'animals'], ['MONSTER_TYPES', 'monsters'],
+      ]) {
+        const changedEntries = {};
+        for (const [k, v] of Object.entries(STATE[stateKey] || {})) {
+          if (JSON.stringify(ORIGINAL[stateKey]?.[k]) !== JSON.stringify(v)) changedEntries[k] = v;
+        }
+        if (Object.keys(changedEntries).length) pack[regCat] = changedEntries;
+      }
+      if (JSON.stringify(ORIGINAL.STRUCTURE_UPGRADES?.barrel_funnel) !== JSON.stringify(STATE.STRUCTURE_UPGRADES?.barrel_funnel)) {
+        pack.structureUpgrades = { barrel_funnel: { minutes: STATE.STRUCTURE_UPGRADES.barrel_funnel.minutes, ingredients: STATE.STRUCTURE_UPGRADES.barrel_funnel.ingredients } };
+      }
+
+      for (const [stateKey, regCat] of [['RECIPES', 'recipes'], ['FURNACE_RECIPES', 'furnaceRecipes'], ['RESEARCH_TREE', 'research'], ['SEASONS', 'seasons'], ['WIND_LEVELS', 'windLevels']]) {
+        if (JSON.stringify(ORIGINAL[stateKey]) !== JSON.stringify(STATE[stateKey])) {
+          const origById = new Map(ORIGINAL[stateKey].map(x => [x.id, x]));
+          const changed = STATE[stateKey].filter(x => JSON.stringify(x) !== JSON.stringify(origById.get(x.id)));
+          if (changed.length) pack[regCat] = changed;
+        }
+      }
+      return pack;
+    }
+
+    function generateExportText(fmt) {
+      if (fmt === 'modpack') {
+        const pack = buildModPackObject();
+        return `// Вставьте в ваш проект (например, после импорта js/config.js) или вызовите в консоли window.GAME_REGISTRY.applyModPack(...)\nimport { REGISTRY } from './js/registry.js';\n\nREGISTRY.applyModPack(${JSON.stringify(pack, null, 2)});\n`;
+      }
+      if (fmt === 'diff_json') return JSON.stringify(buildModPackObject(), null, 2);
+      if (fmt === 'full_json') return JSON.stringify(STATE, null, 2);
+      if (fmt === 'file_balance') return `// Обновлённый CONFIG (js/data/balance.js)\nREGISTRY.setConfig(${JSON.stringify(STATE.CONFIG, null, 2)});\n`;
+      if (fmt === 'file_recipes') return `// js/data/recipes.js\nREGISTRY.registerMany('recipes', ${JSON.stringify(STATE.RECIPES, null, 2)});\n\nREGISTRY.registerMany('furnaceRecipes', ${JSON.stringify(STATE.FURNACE_RECIPES, null, 2)});\n`;
+      if (fmt === 'file_structures') return `// js/data/structures.js\nREGISTRY.registerMany('structures', ${JSON.stringify(STATE.STRUCTURE_DEFS, null, 2)});\n`;
+      if (fmt === 'file_research') return `// js/data/research.js\nREGISTRY.registerMany('research', ${JSON.stringify(STATE.RESEARCH_TREE, null, 2)});\n`;
+      if (fmt === 'file_items') return `// js/data/items.js\nREGISTRY.registerMany('items', ${JSON.stringify(STATE.CATALOG, null, 2)});\n`;
+      return '';
+    }
+
+    /* =========================================================================
+       10. MODE SWITCHING, SEARCH & EVENT WIRING
+       ========================================================================= */
+    function switchMode(newMode) {
+      ui.mode = newMode;
+      if (newMode !== 'unified') ui.isolatedId = null;
+
+      document.querySelectorAll('#mode-tabs .mode-tab').forEach(b => b.classList.toggle('active', b.dataset.mode === newMode));
+      const isBal = newMode === 'balance';
+      $('graph-subbar').classList.toggle('hidden', isBal);
+      $('graph-view').classList.toggle('hidden', isBal);
+      $('balance-view').classList.toggle('hidden', !isBal);
+
+      $('wrap-chk-implicit').classList.toggle('hidden', !(newMode === 'craft' || newMode === 'unified'));
+      $('wrap-chk-res-links').classList.toggle('hidden', newMode !== 'research');
+      $('wrap-chk-unlock-links').classList.toggle('hidden', newMode !== 'research');
+      $('wrap-chk-struct-res').classList.toggle('hidden', newMode !== 'structures');
+
+      if (isBal) renderBalanceStudio();
+      else renderGraph(true);
+      renderInspector();
+    }
+
+    // Top tabs
+    document.querySelectorAll('#mode-tabs .mode-tab').forEach(btn => {
+      btn.onclick = () => switchMode(btn.dataset.mode);
+    });
+
+    // Balance sub-tabs
+    document.querySelectorAll('#bal-nav .bal-nav-btn').forEach(btn => {
+      btn.onclick = () => {
+        ui.balTab = btn.dataset.btab;
+        document.querySelectorAll('#bal-nav .bal-nav-btn').forEach(b => b.classList.toggle('active', b === btn));
+        renderBalanceStudio();
+      };
+    });
+
+    // Tier pills
+    document.querySelectorAll('#tier-pills .pill').forEach(btn => {
+      btn.onclick = () => {
+        ui.tierFilter = btn.dataset.tier;
+        document.querySelectorAll('#tier-pills .pill').forEach(b => b.classList.toggle('active', b === btn));
+        renderGraph(true);
+      };
+    });
+
+    // Checkboxes & graph buttons
+    $('chk-deep-trace').onchange = e => { ui.deepTrace = e.target.checked; applyHighlightState(); };
+    $('chk-all-labels').onchange = e => { ui.showAllLabels = e.target.checked; applyHighlightState(); };
+    $('chk-implicit').onchange = e => { ui.showImplicit = e.target.checked; renderGraph(false); };
+    $('chk-res-links').onchange = e => { ui.showResLinks = e.target.checked; renderGraph(true); };
+    $('chk-unlock-links').onchange = e => { ui.showUnlockLinks = e.target.checked; renderGraph(true); };
+    $('chk-struct-res').onchange = e => { ui.showStructRes = e.target.checked; renderGraph(true); };
+
+    $('btn-zoom-in').onclick = () => { ui.scale = Math.min(2.4, ui.scale * 1.2); applyTransform(); };
+    $('btn-zoom-out').onclick = () => { ui.scale = Math.max(0.14, ui.scale / 1.2); applyTransform(); };
+    $('btn-fit').onclick = () => fitToView();
+    $('btn-relayout').onclick = () => {
+      const key = ui.isolatedId ? `iso:${ui.isolatedId}` : ui.mode;
+      delete ui.customPos[key];
+      renderGraph(true);
+    };
+    $('btn-exit-iso').onclick = () => { ui.isolatedId = null; renderGraph(true); renderInspector(); };
+
+    // Live Search across ALL items, structures, upgrades & research
+    const searchIn = $('graph-search'), searchBox = $('search-results');
+    const getAllSearchEntries = () => [
+      ...Object.values(STATE.CATALOG).map(it => ({ id: `item:${it.id}`, title: it.name, sub: `Предмет • Т${getItemTier(it.id)}`, ico: it.iconKey })),
+      ...Object.values(STATE.STRUCTURE_DEFS).map(st => ({ id: `struct:${st.kind}`, title: st.name, sub: `Структура • Т${getStructTier(st)}`, ico: st.iconKey })),
+      ...Object.values(STATE.STRUCTURE_UPGRADES).map(u => ({ id: `upg:${u.id}`, title: u.name, sub: 'Апгрейд', ico: u.iconKey })),
+      ...STATE.RESEARCH_TREE.map(r => ({ id: `res:${r.id}`, title: r.name, sub: `Исследование • Т${r.tier}`, ico: r.iconKey || 's_research_table' })),
+    ];
+
+    searchIn.addEventListener('input', () => {
+      const q = searchIn.value.trim().toLowerCase();
+      if (!q) { searchBox.classList.add('hidden'); return; }
+      const hits = getAllSearchEntries().filter(e => e.title.toLowerCase().includes(q) || e.id.toLowerCase().includes(q)).slice(0, 18);
+      if (!hits.length) { searchBox.innerHTML = '<div class="search-hit" style="color:var(--muted)">Ничего не найдено</div>'; searchBox.classList.remove('hidden'); return; }
+      searchBox.innerHTML = hits.map(h => `<div class="search-hit" data-id="${esc(h.id)}"><span class="search-hit-ico">${getIcon(h.ico)}</span><span style="flex:1">${esc(h.title)}</span><span style="font-size:10px;color:var(--muted)">${esc(h.sub)}</span></div>`).join('');
+      searchBox.querySelectorAll('.search-hit[data-id]').forEach(el => {
+        el.onclick = () => {
+          searchBox.classList.add('hidden');
+          selectNode(el.dataset.id, true);
+        };
+      });
+      searchBox.classList.remove('hidden');
+    });
+    $('search-clear').onclick = () => { searchIn.value = ''; searchBox.classList.add('hidden'); };
+    document.addEventListener('click', e => { if (!e.target.closest('.search-wrap')) searchBox.classList.add('hidden'); });
+
+    // ===== ПРИМЕНИТЬ ПРАВКИ В КОД ИГРЫ (прямо в папку проекта ИЛИ .bat-патч) =====
+    function buildOverridesModuleJs() {
+      const pack = buildModPackObject();
+      return `import { REGISTRY } from '../registry.js';\n\n// Автосгенерировано в balance-visualizer.html (${new Date().toLocaleString('ru-RU')})\nconst BALANCE_PACK = ${JSON.stringify(pack, null, 2)};\n\nREGISTRY.applyModPack(BALANCE_PACK);\nif (BALANCE_PACK.structureUpgrades?.barrel_funnel) {\n  const bf = REGISTRY.get('structureUpgrades', 'barrel_funnel');\n  if (bf) Object.assign(bf, BALANCE_PACK.structureUpgrades.barrel_funnel);\n}\n`;
+    }
+
+    function buildApplyBalanceBat(overridesJs) {
+      const safeBody = overridesJs.replace(/\r\n/g, '\n');
+      return [
+        '@echo off',
+        'chcp 65001 >nul',
+        'set "PATCH_BAT=%~f0"',
+        'set "PROJECT_DIR=%~dp0"',
+        'powershell -NoProfile -ExecutionPolicy Bypass -Command "$p=$env:PATCH_BAT; $s=[System.IO.File]::ReadAllText($p,[System.Text.Encoding]::UTF8); $m=\'###PS\'+\'START###\'; $i=$s.IndexOf($m); if($i -lt 0){throw \'Marker not found\'}; try { [ScriptBlock]::Create($s.Substring($i+$m.Length)).Invoke() } catch { Write-Host $_ -ForegroundColor Red; exit 1 }"',
+        'echo.',
+        'pause',
+        'exit /b',
+        '',
+        '###PSSTART###',
+        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+        '$ErrorActionPreference = \'Stop\'',
+        '$utf8 = New-Object System.Text.UTF8Encoding($false)',
+        '$root = $env:PROJECT_DIR.TrimEnd(\'\\\', \'/\')',
+        'if (-not (Test-Path (Join-Path $root \'index.html\')) -or -not (Test-Path (Join-Path $root \'js\\config.js\'))) { Write-Host \'[ERROR] Запустите из корня проекта (рядом с index.html)!\' -ForegroundColor Red; exit 1 }',
+        '$stamp = Get-Date -Format \'yyyyMMdd_HHmmss\'',
+        '$bak = Join-Path $root "backups\\balance_patch_$stamp"',
+        'New-Item -ItemType Directory -Path (Join-Path $bak \'files\\js\\data\') -Force | Out-Null',
+        '$ovPath = Join-Path $root \'js\\data\\balanceOverrides.js\'',
+        '$cfgPath = Join-Path $root \'js\\config.js\'',
+        'if (Test-Path $ovPath) { Copy-Item $ovPath (Join-Path $bak \'files\\js\\data\\balanceOverrides.js\') -Force }',
+        'Copy-Item $cfgPath (Join-Path $bak \'files\\js\\config.js\') -Force',
+        '$rest = "@echo off`r`nchcp 65001 >nul`r`nxcopy /E /Y /I `"%~dp0files\\*`" `"%~dp0..\\..\\`" >nul`r`necho Откат выполнен!`r`npause"',
+        '[System.IO.File]::WriteAllText((Join-Path $bak \'restore.bat\'), $rest, $utf8)',
+        '$jsCode = @\'',
+        safeBody.trimEnd(),
+        '\'@',
+        '[System.IO.File]::WriteAllText($ovPath, ($jsCode -replace "`n", "`r`n"), $utf8)',
+        '$cfgRaw = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8)',
+        'if ($cfgRaw -notmatch \'balanceOverrides\\.js\') { $cfgRaw = $cfgRaw -replace \'export \\{\', "import \'./data/balanceOverrides.js\';`r`n`r`nexport {"; [System.IO.File]::WriteAllText($cfgPath, $cfgRaw, $utf8) }',
+        'Write-Host "=== Баланс успешно применён в js\\data\\balanceOverrides.js! ===" -ForegroundColor Green',
+        'Write-Host "Бэкап и откат: $bak\\restore.bat" -ForegroundColor Cyan',
+        '$nc = Get-Command node -ErrorAction SilentlyContinue; if ($nc) { & node --check $ovPath; if ($LASTEXITCODE -eq 0) { Write-Host "[JS OK] balanceOverrides.js" -ForegroundColor Green } }',
+      ].join('\r\n');
+    }
+
+    $('btn-apply-code').onclick = () => {
+      const diffs = countDiffs(ORIGINAL, STATE);
+      const jsText = buildOverridesModuleJs();
+      const canDirect = typeof window.showDirectoryPicker === 'function';
+      $('apply-summary').innerHTML = diffs === 0
+        ? 'Сейчас нет несохранённых изменений (можно записать пустой файл сброса, если нужно).'
+        : `Найдено изменений баланса: <b style="color:#facc15">${diffs}</b>. Они будут записаны в <code>js/data/balanceOverrides.js</code> (автоматически подключается из <code>js/config.js</code>).`;
+      $('btn-apply-direct').disabled = !canDirect;
+      $('apply-status').innerHTML = canDirect
+        ? 'Нажмите <b>«Записать прямо в папку проекта»</b> (Chrome/Edge) и выберите корневую папку игры — либо скачайте <b>apply_balance_patch.bat</b> и запустите его.'
+        : 'Ваш браузер не поддерживает прямую запись в папку — нажмите <b>«Скачать apply_balance_patch.bat»</b>, положите рядом с <code>index.html</code> и запустите!';
+      $('apply-preview').value = jsText;
+      $('apply-modal').classList.remove('hidden');
+    };
+    $('btn-close-apply').onclick = () => $('apply-modal').classList.add('hidden');
+    $('apply-modal').addEventListener('mousedown', e => { if (e.target.id === 'apply-modal') $('apply-modal').classList.add('hidden'); });
+
+    $('btn-apply-direct').onclick = async () => {
+      try {
+        const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
+        await dir.getFileHandle('index.html');
+        const jsDir = await dir.getDirectoryHandle('js');
+        const dataDir = await jsDir.getDirectoryHandle('data');
+
+        // Бэкап прежнего balanceOverrides.js
+        try {
+          const oldFh = await dataDir.getFileHandle('balanceOverrides.js');
+          const oldTxt = await (await oldFh.getFile()).text();
+          const bakRoot = await dir.getDirectoryHandle('backups', { create: true });
+          const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 15);
+          const bakSub = await bakRoot.getDirectoryHandle(`balance_direct_${stamp}`, { create: true });
+          const bakFh = await bakSub.getFileHandle('balanceOverrides.js', { create: true });
+          const bw = await bakFh.createWritable(); await bw.write(oldTxt); await bw.close();
+        } catch (_e) {}
+
+        // Запись нового js/data/balanceOverrides.js
+        const ovFh = await dataDir.getFileHandle('balanceOverrides.js', { create: true });
+        const w = await ovFh.createWritable(); await w.write(buildOverridesModuleJs()); await w.close();
+
+        // Проверка подключения в js/config.js
+        const cfgFh = await jsDir.getFileHandle('config.js');
+        const cfgTxt = await (await cfgFh.getFile()).text();
+        if (!cfgTxt.includes('balanceOverrides.js')) {
+          const cw = await cfgFh.createWritable();
+          await cw.write(cfgTxt.replace('export {', "import './data/balanceOverrides.js';\r\n\r\nexport {"));
+          await cw.close();
+        }
+
+        Object.assign(ORIGINAL, clone(STATE));
+        localStorage.removeItem(STORAGE_KEY);
+        updateModCounter();
+        $('apply-status').innerHTML = '<b style="color:#4ade80">✓ Готово! Правки записаны прямо в js/data/balanceOverrides.js (бэкап сохранён в папке backups/). Обновите вкладку с игрой!</b>';
+      } catch (err) {
+        if (err?.name !== 'AbortError') $('apply-status').innerHTML = `<b style="color:#f87171">Не удалось записать напрямую: ${esc(err.message || err)}. Используйте кнопку «Скачать apply_balance_patch.bat».</b>`;
+      }
+    };
+
+    $('btn-apply-bat').onclick = () => {
+      const batText = buildApplyBalanceBat(buildOverridesModuleJs());
+      const blob = new Blob([batText], { type: 'application/octet-stream;charset=utf-8' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'apply_balance_patch.bat'; a.click();
+      $('apply-status').innerHTML = '<b style="color:#38bdf8">✓ Файл apply_balance_patch.bat скачан! Положите его рядом с index.html и запустите двойным кликом.</b>';
+    };
+
+    if ($('nav-biomes-btn')) $('nav-biomes-btn').textContent = `🗺 Биомы (${Object.keys(STATE.BIOMES).length})`;
+
+    // Export / Import / Reset
+    const refreshExport = () => { $('export-textarea').value = generateExportText($('export-format').value); };
+    $('btn-export').onclick = () => { refreshExport(); $('export-modal').classList.remove('hidden'); };
+    $('btn-close-export').onclick = () => $('export-modal').classList.add('hidden');
+    $('export-modal').addEventListener('mousedown', e => { if (e.target.id === 'export-modal') $('export-modal').classList.add('hidden'); });
+    $('export-format').onchange = refreshExport;
+
+    $('btn-copy-export').onclick = async () => {
+      try { await navigator.clipboard.writeText($('export-textarea').value); $('btn-copy-export').textContent = 'Скопировано ✓'; setTimeout(() => { $('btn-copy-export').textContent = 'Копировать'; }, 1300); } catch (_e) {}
+    };
+    $('btn-dl-export').onclick = () => {
+      const fmt = $('export-format').value;
+      const ext = fmt.includes('json') ? 'json' : 'js';
+      const blob = new Blob([$('export-textarea').value], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `planet-survival-${fmt}.${ext}`; a.click();
+    };
+    $('btn-import-json').onclick = () => {
+      try {
+        const parsed = JSON.parse($('export-textarea').value);
+        if (!parsed || typeof parsed !== 'object' || !parsed.CATALOG) { alert('Вставьте полный снимок JSON (формат «Полный снимок состояния»).'); return; }
+        STATE = { ...clone(ORIGINAL), ...parsed };
+        saveState();
+        $('export-modal').classList.add('hidden');
+        if (ui.mode === 'balance') renderBalanceStudio(); else renderGraph(true);
+        renderInspector();
+      } catch (err) { alert('Ошибка JSON: ' + err.message); }
+    };
+
+    $('btn-reset-all').onclick = () => {
+      if (!confirm('Сбросить все правки баланса к исходным значениям из файлов игры?')) return;
+      STATE = clone(ORIGINAL);
+      localStorage.removeItem(STORAGE_KEY);
+      updateModCounter();
+      if (ui.mode === 'balance') renderBalanceStudio(); else renderGraph(true);
+      renderInspector();
+    };
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', e => {
+      if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA') return;
+      if (e.code === 'KeyF' && ui.mode !== 'balance') { e.preventDefault(); fitToView(); }
+      if (e.code === 'Escape') {
+        if (!$('export-modal').classList.contains('hidden')) $('export-modal').classList.add('hidden');
+        else if (ui.isolatedId) { ui.isolatedId = null; renderGraph(true); renderInspector(); }
+        else if (ui.selectedId) { ui.selectedId = null; applyHighlightState(); renderInspector(); }
+      }
+      if (e.key === '/' && ui.mode !== 'balance') { e.preventDefault(); searchIn.focus(); }
+    });
+
+    // Initial boot
+    updateModCounter();
+    renderGraph(true);
+    renderInspector();
+  </script>
+</body>
+</html>

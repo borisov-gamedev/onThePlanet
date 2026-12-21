@@ -1,0 +1,32 @@
+export const UI_ICONS = {
+  act_hide_tent: `<svg viewBox="0 0 24 24"><polygon points="12,3 2,20 22,20" fill="#2d6a4f" stroke="#95d5b2" stroke-width="1.5"/><circle cx="12" cy="13" r="2.2" fill="#e2e8f0"/><path d="M9.5 20v-3.5a2.5 2.5 0 0 1 5 0V20" fill="#cbd5e1"/></svg>`,
+  act_sleep: `<svg viewBox="0 0 24 24"><path d="M4 7h6l-6 6h6" fill="none" stroke="#93c5fd" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 11h5l-5 5h5" fill="none" stroke="#bae6fd" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 4h4l-4 4h4" fill="none" stroke="#60a5fa" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  act_long_wait: `<svg viewBox="0 0 24 24"><path d="M6 3h12M6 21h12M7 3v4l5 5 5-5V3M7 21v-4l5-5 5 5v4" fill="none" stroke="#facc15" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><polygon points="9,19 15,19 12,15" fill="#fde047"/></svg>`,
+  act_pack_up: `<svg viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="2" fill="#334155" stroke="#94a3b8" stroke-width="1.5"/><path d="M12 3v9M8.5 8.5L12 12l3.5-3.5" fill="none" stroke="#4ade80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  act_fire_on: `<svg viewBox="0 0 24 24"><path d="M12 2c-3.5 4.8-6 7.8-6 12a6 6 0 0 0 12 0c0-4.2-2.5-7.2-6-12z" fill="#f97316"/><path d="M12 9c-1.8 2.2-2.8 3.8-2.8 5.6a2.8 2.8 0 0 0 5.6 0C14.8 12.8 13.8 11.2 12 9z" fill="#fde047"/></svg>`,
+  act_fire_off: `<svg viewBox="0 0 24 24"><path d="M12 3c-3 4.2-5 7-5 10.5a5 5 0 0 0 10 0c0-3.5-2-6.3-5-10.5z" fill="#475569"/><path d="M4 4l16 16" stroke="#ef4444" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  act_water_in: `<svg viewBox="0 0 24 24"><path d="M12 3c-4 4.5-6 7.5-6 10.5a6 6 0 0 0 12 0c0-3-2-6-6-10.5z" fill="#38bdf8"/><path d="M12 10v6M9.5 13.5L12 16l2.5-2.5" fill="none" stroke="#0f172a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  act_water_out: `<svg viewBox="0 0 24 24"><path d="M12 3c-4 4.5-6 7.5-6 10.5a6 6 0 0 0 12 0c0-3-2-6-6-10.5z" fill="#7dd3fc"/><path d="M12 16v-6M9.5 12.5L12 10l2.5 2.5" fill="none" stroke="#0f172a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  act_power_on: `<svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.5a7 7 0 1 0 9 0" fill="none" stroke="#4ade80" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  act_charge: `<svg viewBox="0 0 24 24"><path d="M13 2L5 13h6l-1 9 9-12h-6l0-8z" fill="#facc15" stroke="#854d0e" stroke-width="1.3" stroke-linejoin="round"/></svg>`,
+  act_travel: `<svg viewBox="0 0 24 24"><path d="M4 18c2-5 5-8 10-8h5M16 7l3 3-3 3" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="5" cy="18" r="2" fill="#4ade80"/></svg>`,
+
+  debuff_wet: `<svg viewBox="0 0 24 24"><path d="M12 2.5c-5 5.4-7.5 9-7.5 12.3a7.5 7.5 0 0 0 15 0c0-3.3-2.5-6.9-7.5-12.3z" fill="#38bdf8" stroke="#e0f2fe" stroke-width="1.3"/><path d="M9 15.2a3 3 0 0 0 2.5 2.8" fill="none" stroke="#e0f2fe" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  debuff_suffocation: `<svg viewBox="0 0 24 24"><path d="M4 13c1.5-2 3.5-2 5 0s3.5 2 5 0 3.5-2 6 0M5 17c1.8-1.8 3.6-1.8 5.2 0s3.4 1.8 5.2 0 2.8-1.2 4.1 0" fill="none" stroke="#d6ccc2" stroke-width="2" stroke-linecap="round"/><circle cx="8" cy="8.5" r="1.4" fill="#a8a29e"/><circle cx="13.5" cy="6.5" r="1.8" fill="#d6d3d1"/><circle cx="17.5" cy="9" r="1.2" fill="#a8a29e"/></svg>`,
+
+  def_unknown: `<svg viewBox="0 0 24 24"><path d="M12 2L4 5v6c0 5.5 3.8 10.7 8 12 4.2-1.3 8-6.5 8-12V5l-8-3z" fill="#334155" stroke="#94a3b8" stroke-width="1.6"/><text x="12" y="16" text-anchor="middle" fill="#facc15" font-size="11" font-weight="bold" font-family="monospace">?</text></svg>`,
+  def_physical: `<svg viewBox="0 0 24 24"><path d="M12 2L4 5v6c0 5.5 3.8 10.7 8 12 4.2-1.3 8-6.5 8-12V5l-8-3z" fill="#475569" stroke="#e2e8f0" stroke-width="1.6"/><path d="M12 5v14" stroke="#94a3b8" stroke-width="1.4"/></svg>`,
+  def_cold: `<svg viewBox="0 0 24 24"><path d="M12 2L4 5v6c0 5.5 3.8 10.7 8 12 4.2-1.3 8-6.5 8-12V5l-8-3z" fill="#1e3a8a" stroke="#7dd3fc" stroke-width="1.6"/><path d="M12 7v10M7 12h10M8.5 8.5l7 7M15.5 8.5l-7 7" stroke="#bae6fd" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+  def_heat: `<svg viewBox="0 0 24 24"><path d="M12 2L4 5v6c0 5.5 3.8 10.7 8 12 4.2-1.3 8-6.5 8-12V5l-8-3z" fill="#7c2d12" stroke="#fb923c" stroke-width="1.6"/><path d="M12 7c-2 2.5-3 4-3 6a3 3 0 0 0 6 0c0-2-1-3.5-3-6z" fill="#facc15"/></svg>`,
+  def_acid: `<svg viewBox="0 0 24 24"><path d="M12 2L4 5v6c0 5.5 3.8 10.7 8 12 4.2-1.3 8-6.5 8-12V5l-8-3z" fill="#365314" stroke="#a3e635" stroke-width="1.6"/><circle cx="12" cy="13" r="3" fill="#bef264"/></svg>`,
+
+  map_icon: `<svg viewBox="0 0 24 24"><polygon points="3,6 9,3 15,6 21,3 21,18 15,21 9,18 3,21" fill="#2b5876" stroke="#bae6fd" stroke-width="1.5"/><path d="M9 3v15M15 6v15" stroke="#bae6fd" stroke-width="1.3"/></svg>`,
+  mk_home: `<svg viewBox="0 0 24 24"><polygon points="12,3 3,11 6,11 6,20 18,20 18,11 21,11" fill="#4ade80" stroke="#14532d" stroke-width="1.5"/></svg>`,
+  mk_cross: `<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="#f87171" stroke-width="3.2" stroke-linecap="round"/></svg>`,
+  mk_food: `<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="6" fill="#facc15" stroke="#854d0e" stroke-width="1.5"/><path d="M12 7c1-3 3-4 5-3" fill="none" stroke="#4ade80" stroke-width="2" stroke-linecap="round"/></svg>`,
+  mk_water: `<svg viewBox="0 0 24 24"><path d="M12 3c-4.5 5-7 8.5-7 12a7 7 0 0 0 14 0c0-3.5-2.5-7-7-12z" fill="#38bdf8" stroke="#0c4a6e" stroke-width="1.5"/></svg>`,
+  mk_hazard: `<svg viewBox="0 0 24 24"><polygon points="12,3 2,20 22,20" fill="#c084fc" stroke="#4c1d95" stroke-width="1.5"/><path d="M12 9v5M12 17h.01" stroke="#1e1b4b" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  mk_ore: `<svg viewBox="0 0 24 24"><polygon points="6,18 4,11 10,5 18,7 20,14 15,19" fill="#fb923c" stroke="#7c2d12" stroke-width="1.5"/></svg>`,
+  mk_camp: `<svg viewBox="0 0 24 24"><path d="M12 4c-3 4-5 6.5-5 10a5 5 0 0 0 10 0c0-3.5-2-6-5-10z" fill="#f87171" stroke="#7f1d1d" stroke-width="1.4"/></svg>`,
+  skull: `<svg viewBox="0 0 24 24"><path d="M12 3a8 8 0 0 0-8 8c0 2.7 1.4 5 3.5 6.4V20h9v-2.6c2.1-1.4 3.5-3.7 3.5-6.4a8 8 0 0 0-8-8z" fill="#f87171"/><circle cx="9" cy="11.5" r="1.6" fill="#1a1b1e"/><circle cx="15" cy="11.5" r="1.6" fill="#1a1b1e"/></svg>`,
+};

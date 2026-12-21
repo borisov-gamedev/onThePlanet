@@ -1,0 +1,1 @@
+export { Inventory, EQUIP_SLOT_IDS } from './systems/inventory.js';

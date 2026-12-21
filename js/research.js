@@ -1,0 +1,1 @@
+export { RESEARCH_TREE, ResearchManager, COMPUTER_MODULE_ORDER, CPU_SPECS, COOLING_UPGRADES, formatBytes, formatHz } from './systems/research.js';

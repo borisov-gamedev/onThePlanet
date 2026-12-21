@@ -1,0 +1,1 @@
+export { ICONS, getIcon } from './icons/index.js';

@@ -1,0 +1,101 @@
+:root {
+  color-scheme: dark;
+  --bg-dark: #1a1b1e;
+  --panel-bg: #25262b;
+  --slot-bg: #141517;
+  --border-color: #373a40;
+  --accent: #339af0;
+  --text-main: #c1c2c5;
+  --text-muted: #909296;
+}
+
+* { box-sizing: border-box; user-select: none; }
+
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%;
+  overflow: hidden; background: #1b2426;
+  font-family: 'Segoe UI', system-ui, sans-serif; color: #e8efe8;
+}
+
+#game-root { position: relative; width: 100vw; height: 100vh; }
+
+.hidden { display: none !important; }
+.subtext { font-size: 11px; color: var(--text-muted); }
+.req-ok { color: #8ce99a; }
+.req-miss { color: #ff8787; }
+
+.panel-title {
+  font-size: 11px; text-transform: uppercase; color: var(--text-muted);
+  margin-bottom: 8px; letter-spacing: 0.5px;
+  border-bottom: 1px solid var(--border-color); padding-bottom: 4px;
+}
+.panel-hint { text-transform: none; font-size: 10px; opacity: 0.78; letter-spacing: 0; }
+
+.sort-btn {
+  background: #2c2e33; color: var(--text-main); border: 1px solid var(--border-color);
+  border-radius: 4px; padding: 4px 9px; cursor: pointer; font-size: 11px; font-weight: 600;
+}
+.sort-btn:hover { border-color: var(--accent); color: #fff; }
+
+.close-btn {
+  background: #2c2e33; color: var(--text-main); border: 1px solid var(--border-color);
+  border-radius: 4px; padding: 4px 10px; cursor: pointer; font-size: 13px;
+}
+.close-btn:hover { background: #3b3e45; }
+
+.craft-btn {
+  background: var(--accent); color: #fff; border: none; border-radius: 3px;
+  padding: 5px 9px; cursor: pointer; font-size: 12px; font-weight: 700;
+}
+.craft-btn:hover:not(:disabled) { background: #228be6; }
+.craft-btn:disabled { background: var(--border-color); color: var(--text-muted); cursor: not-allowed; }
+
+.btn-row { display: flex; gap: 5px; }
+.btn-row button {
+  flex: 1; background: #2c2e33; border: 1px solid var(--border-color);
+  color: var(--text-main); border-radius: 3px; padding: 5px; cursor: pointer; font-size: 11px;
+}
+.btn-row button:hover { background: var(--border-color); }
+
+.input-row { display: flex; gap: 5px; align-items: center; }
+.input-row input[type=number],
+.input-row input[type=text] {
+  flex: 1; background: var(--bg-dark); border: 1px solid var(--border-color);
+  color: #fff; padding: 5px; border-radius: 3px; outline: none; font-size: 12px;
+}
+
+.unit-toggle {
+  width: 36px; background: #2c2e33; border: 1px solid var(--border-color);
+  color: var(--text-main); padding: 5px 0; border-radius: 3px;
+  cursor: pointer; text-align: center; font-size: 12px;
+}
+.unit-toggle:hover { background: var(--border-color); }
+.unit-label { font-size: 12px; color: var(--text-muted); }
+
+.btn-confirm { background: var(--accent); color: #fff; }
+.btn-confirm:hover:not(:disabled) { background: #228be6; }
+.btn-confirm:disabled { background: var(--border-color); color: var(--text-muted); cursor: not-allowed; }
+.btn-eat { background: #2b8a3e; color: #fff; }
+.btn-eat:hover { background: #37b24d; }
+.btn-cancel { background: #fa5252; color: #fff; }
+.btn-cancel:hover { background: #f03e3e; }
+
+.rule-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #e2e8f0; cursor: pointer; }
+.st-select {
+  background: var(--bg-dark); border: 1px solid var(--border-color); color: #fff;
+  padding: 4px 6px; border-radius: 4px; font-size: 11.5px; margin-left: 6px;
+}
+.dark-warn-banner {
+  background: rgba(127, 29, 29, 0.55); border: 1px solid #ef4444; color: #fecaca;
+  border-radius: 6px; padding: 9px 12px; font-size: 12px; font-weight: 600; text-align: center;
+}
+
+/* Тонкие тёмные скроллбары вместо широкого белого системного скролла */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #4b5563 #14171c;
+}
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-track { background: #14171c; border-radius: 3px; }
+*::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 3px; }
+*::-webkit-scrollbar-thumb:hover { background: #64748b; }

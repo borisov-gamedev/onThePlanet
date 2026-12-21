@@ -1,0 +1,136 @@
+import { REGISTRY } from '../registry.js';
+
+REGISTRY.registerMany('recipes', [
+  // Тир 0 (ручной крафт, без чертежей; на верстаке ускорены ×2 через workbenchMinutes)
+  { id: 'cobblestone',      output: 'cobblestone',     amount: 1,    gameMinutes: 8,   workbenchMinutes: 4,    station: 'hand',      blueprintId: null, ingredients: { stone: 0.7 } },
+  { id: 'fiber_from_leaf',  output: 'fiber',           amount: 0.09, gameMinutes: 1,   workbenchMinutes: 0.5,  station: 'hand',      blueprintId: null, ingredients: { leaves: 0.1 } },
+  { id: 'fiber_from_cotton',output: 'fiber',           amount: 1.0,  gameMinutes: 4,   workbenchMinutes: 2,    station: 'hand',      blueprintId: null, ingredients: { cotton: 0.5 } },
+  { id: 'fiber_rope',       output: 'fiber_rope',      amount: 1,    gameMinutes: 4,   workbenchMinutes: 2,    station: 'hand',      blueprintId: null, ingredients: { fiber: 0.2 } },
+  { id: 'sharp_stick',      output: 'sharp_stick',     amount: 1,    gameMinutes: 10,  workbenchMinutes: 5,    station: 'hand',      blueprintId: null, ingredients: { wood: 0.5, stone: 0.25 } },
+  { id: 'simple_sack',      output: 'simple_sack',     amount: 1,    gameMinutes: 16,  workbenchMinutes: 8,    station: 'hand',      blueprintId: null, ingredients: { fiber: 1.0, leaves: 0.5, fiber_rope: 2 } },
+  { id: 'leaf_hat',         output: 'leaf_hat',        amount: 1,    gameMinutes: 10,  workbenchMinutes: 5,    station: 'hand',      blueprintId: null, ingredients: { leaves: 0.7, fiber: 0.3 } },
+  { id: 'leaf_cloak',       output: 'leaf_cloak',      amount: 1,    gameMinutes: 15,  workbenchMinutes: 7.5,  station: 'hand',      blueprintId: null, ingredients: { leaves: 1.4, fiber: 0.6, fiber_rope: 1 } },
+
+  // Тир 1 (Стол ур. 1)
+  { id: 'stone_pickaxe',    output: 'stone_pickaxe',   amount: 1,    gameMinutes: 25,  workbenchMinutes: 12.5, station: 'hand',      blueprintId: 'bp_stone_pickaxe',        ingredients: { wood: 0.6, stone: 1.2, fiber_rope: 2 } },
+  { id: 'slingshot',        output: 'slingshot',       amount: 1,    gameMinutes: 15,  workbenchMinutes: 7.5,  station: 'hand',      blueprintId: 'bp_item_slingshot',      ingredients: { wood: 0.4, fiber_rope: 2 } },
+  { id: 'simple_rod',       output: 'simple_rod',      amount: 1,    gameMinutes: 18,  workbenchMinutes: 9,    station: 'hand',      blueprintId: null,      ingredients: { wood: 0.8, fiber_rope: 2, stone: 0.1 } },
+  { id: 'stone_scraper',    output: 'stone_scraper',   amount: 1,    gameMinutes: 12,  workbenchMinutes: 6,    station: 'hand',      blueprintId: 'bp_item_stone_scraper',      ingredients: { stone: 0.4, wood: 0.25, fiber_rope: 1 } },
+  { id: 'wooden_flask',     output: 'wooden_flask',    amount: 1,    gameMinutes: 25,  workbenchMinutes: 12.5, station: 'hand',      blueprintId: null,        ingredients: { wood: 1.0, clay: 0.6, fiber_rope: 1 } },
+  { id: 'herb_salve',       output: 'herb_salve',      amount: 1,    gameMinutes: 12,  workbenchMinutes: 6,    station: 'hand',      blueprintId: 'bp_item_herb_salve',          ingredients: { flowers: 0.25, leaves: 0.3, red_berry: 0.1 } },
+  { id: 'sun_hat',          output: 'sun_hat',         amount: 1,    gameMinutes: 15,  workbenchMinutes: 7.5,  station: 'hand',      blueprintId: 'bp_item_sun_hat', ingredients: { fiber: 0.6, leaves: 0.6 } },
+  { id: 'warm_hat',         output: 'warm_hat',        amount: 1,    gameMinutes: 15,  workbenchMinutes: 7.5,  station: 'hand',      blueprintId: 'bp_item_warm_hat', ingredients: { wool: 0.35, fiber: 0.4, fiber_rope: 1 } },
+  { id: 'cloth_mask',       output: 'cloth_mask',      amount: 1,    gameMinutes: 10,  workbenchMinutes: 5,    station: 'hand',      blueprintId: 'bp_item_cloth_mask', ingredients: { fiber: 0.4, spider_silk: 0.15 } },
+
+  // Тир 2 (Верстак + Печь)
+  { id: 'knife',            output: 'knife',           amount: 1,    gameMinutes: 18,  station: 'workbench', blueprintId: 'bp_item_knife',             ingredients: { iron_ingot: 0.35, wood: 0.25 } },
+  { id: 'iron_pot',         output: 'iron_pot',        amount: 1,    gameMinutes: 35,  station: 'workbench', blueprintId: 'bp_item_iron_pot',             ingredients: { iron_ingot: 1.2 } },
+  { id: 'iron_pickaxe',     output: 'iron_pickaxe',    amount: 1,    gameMinutes: 45,  station: 'workbench', blueprintId: 'bp_iron_pickaxe',        ingredients: { wood: 0.8, iron_ingot: 1.5, fiber_rope: 2 } },
+  { id: 'iron_axe',         output: 'iron_axe',        amount: 1,    gameMinutes: 45,  station: 'workbench', blueprintId: 'bp_item_iron_axe',        ingredients: { wood: 0.8, iron_ingot: 1.5, fiber_rope: 2 } },
+  { id: 'good_rod',         output: 'good_rod',        amount: 1,    gameMinutes: 30,  station: 'workbench', blueprintId: 'bp_item_good_rod',        ingredients: { wood: 1.0, fiber_rope: 3, iron_ingot: 0.3 } },
+  { id: 'simple_backpack',  output: 'simple_backpack', amount: 1,    gameMinutes: 28,  station: 'workbench', blueprintId: 'bp_item_simple_backpack',  ingredients: { leather: 0.8, fiber: 1.2, spider_silk: 0.4, fiber_rope: 3 } },
+  { id: 'sleeping_bag',     output: 'sleeping_bag',    amount: 1,    gameMinutes: 35,  station: 'workbench', blueprintId: 'bp_item_sleeping_bag',  ingredients: { wool: 0.8, spider_silk: 0.7, fiber: 1.0, fiber_rope: 2 } },
+  { id: 'liquid_capsule',   output: 'liquid_capsule',  amount: 1,    gameMinutes: 18,  station: 'workbench', blueprintId: 'bp_item_liquid_capsule',  ingredients: { iron_ingot: 0.3, stone: 0.4, fiber_rope: 1 } },
+  { id: 'bow',              output: 'bow',             amount: 1,    gameMinutes: 35,  station: 'workbench', blueprintId: 'bp_bow',                 ingredients: { wood: 0.9, fiber_rope: 2 } },
+  { id: 'arrow',            output: 'arrow',           amount: 1,    gameMinutes: 3,   station: 'workbench', blueprintId: 'bp_item_arrow',                 ingredients: { wood: 0.08, stone: 0.06, leaves: 0.02 } },
+  { id: 'gunpowder',        output: 'gunpowder',       amount: 0.8,  gameMinutes: 12,  station: 'workbench', blueprintId: 'bp_item_gunpowder',                 ingredients: { sulfur: 0.3, saltpeter: 0.4, coal: 0.3 } },
+  { id: 'hand_cannon',      output: 'hand_cannon',     amount: 1,    gameMinutes: 45,  station: 'workbench', blueprintId: 'bp_item_hand_cannon',                 ingredients: { iron_ingot: 1.6, wood: 0.8, fiber_rope: 2 } },
+  { id: 'warm_coat',        output: 'warm_coat',       amount: 1,    gameMinutes: 32,  station: 'workbench', blueprintId: 'bp_item_warm_coat',   ingredients: { wool: 0.8, fur: 0.6, fiber: 1.2, fiber_rope: 2 } },
+  { id: 'polar_parka',      output: 'polar_parka',     amount: 1,    gameMinutes: 48,  station: 'workbench', blueprintId: 'bp_item_polar_parka',   ingredients: { fur: 2.2, wool: 1.2, leather: 1.2, spider_silk: 0.6, fiber_rope: 3 } },
+  { id: 'cool_cloak',       output: 'cool_cloak',      amount: 1,    gameMinutes: 25,  station: 'workbench', blueprintId: 'bp_item_cool_cloak',   ingredients: { spider_silk: 0.7, leaves: 1.0, fiber_rope: 2 } },
+  { id: 'balaclava',        output: 'balaclava',       amount: 1,    gameMinutes: 18,  station: 'workbench', blueprintId: 'bp_item_balaclava',   ingredients: { wool: 0.3, spider_silk: 0.4, fiber: 0.3 } },
+  { id: 'respirator',       output: 'respirator',      amount: 1,    gameMinutes: 28,  station: 'workbench', blueprintId: 'bp_chitin_respirator',   ingredients: { chitin: 0.4, spider_silk: 0.4, coal: 0.5, fiber_rope: 1 } },
+  { id: 'chitin_helmet',    output: 'chitin_helmet',   amount: 1,    gameMinutes: 25,  station: 'workbench', blueprintId: 'bp_item_chitin_helmet',   ingredients: { chitin: 1.0, spider_silk: 0.4, fiber_rope: 2 } },
+  { id: 'chitin_vest',      output: 'chitin_vest',     amount: 1,    gameMinutes: 35,  station: 'workbench', blueprintId: 'bp_item_chitin_vest',   ingredients: { chitin: 1.4, leather: 0.8, spider_silk: 0.5, fiber_rope: 2 } },
+  { id: 'scales',           output: 'scales',          amount: 1,    gameMinutes: 25,  station: 'workbench', blueprintId: 'bp_item_scales',          ingredients: { copper_ingot: 0.3, iron_ingot: 0.3 } },
+  { id: 'thermometer',      output: 'thermometer',     amount: 1,    gameMinutes: 35,  station: 'workbench', blueprintId: 'bp_item_thermometer',          ingredients: { copper_ingot: 0.4, clay: 0.6, stone: 0.3 } },
+  { id: 'anemometer',       output: 'anemometer',      amount: 1,    gameMinutes: 30,  station: 'workbench', blueprintId: 'bp_item_anemometer',          ingredients: { copper_ingot: 0.3, wood: 0.3 } },
+  { id: 'watch',            output: 'watch',           amount: 1,    gameMinutes: 40,  station: 'workbench', blueprintId: 'bp_item_watch',          ingredients: { copper_ingot: 0.5, iron_ingot: 0.4 } },
+  { id: 'binoculars',       output: 'binoculars',      amount: 1,    gameMinutes: 35,  station: 'workbench', blueprintId: 'bp_item_binoculars',          ingredients: { copper_ingot: 0.4, iron_ingot: 0.4, stone: 0.4 } },
+
+  // Тир 3 (Энергетика EU, Фонарик, Замораживающая капсула, Биодатчик Т3, Защита биомов)
+  { id: 'cable',            output: 'cable',           amount: 10,   gameMinutes: 20,  station: 'workbench', blueprintId: 'bp_energy_grid',         ingredients: { copper_ingot: 0.6, fiber: 0.3 } },
+  { id: 'cpu_t1',           output: 'cpu_t1',          amount: 1,    gameMinutes: 30,  station: 'workbench', blueprintId: 'bp_item_cpu_t1',       ingredients: { copper_ingot: 0.8, iron_ingot: 0.6, cable: 3, coal: 0.4 } },
+  { id: 'cpu_t2',           output: 'cpu_t2',          amount: 1,    gameMinutes: 40,  station: 'workbench', blueprintId: 'bp_item_cpu_t2',      ingredients: { cpu_t1: 2, copper_ingot: 1.2, sulfur: 0.5, cable: 4 } },
+  { id: 'cpu_t3',           output: 'cpu_t3',          amount: 1,    gameMinutes: 45,  station: 'processor', blueprintId: 'bp_item_cpu_t3',  ingredients: { cpu_t2: 2, circuit_board: 1, polymer_resin: 1.0, refined_reagent: 1 } },
+  { id: 'cpu_t4',           output: 'cpu_t4',          amount: 1,    gameMinutes: 60,  station: 'processor', blueprintId: 'bp_item_cpu_t4',      ingredients: { cpu_t3: 2, processor: 1, bio_rare: 1, coolant: 1.0 } },
+  { id: 'cpu_t5',           output: 'cpu_t5',          amount: 1,    gameMinutes: 90,  station: 'processor', blueprintId: 'bp_item_cpu_t5',      ingredients: { cpu_t4: 2, processor: 2, energy_crystal: 1, bio_exotic: 1 } },
+  { id: 'flashlight',       output: 'flashlight',      amount: 1,    gameMinutes: 25,  station: 'workbench', blueprintId: 'bp_item_flashlight',         ingredients: { iron_ingot: 0.4, copper_ingot: 0.4, cable: 1 } },
+  { id: 'headlamp',         output: 'headlamp',        amount: 1,    gameMinutes: 35,  station: 'workbench', blueprintId: 'bp_item_headlamp',         ingredients: { flashlight: 1, fiber_rope: 2, copper_ingot: 0.3, cable: 1 } },
+  { id: 'freeze_capsule',   output: 'freeze_capsule',  amount: 1,    gameMinutes: 40,  station: 'workbench', blueprintId: 'bp_item_freeze_capsule',           ingredients: { iron_ingot: 2.2, copper_ingot: 1.4, cable: 3, chitin: 0.8 } },
+  { id: 'travel_pack',      output: 'travel_pack',     amount: 1,    gameMinutes: 50,  station: 'workbench', blueprintId: 'bp_item_travel_pack',          ingredients: { leather: 1.5, spider_silk: 1.0, chitin: 0.8, fiber_rope: 4 } },
+  { id: 'iron_armor',       output: 'iron_armor',      amount: 1,    gameMinutes: 55,  station: 'workbench', blueprintId: 'bp_item_iron_armor',          ingredients: { iron_ingot: 2.5, leather: 1.2, chitin: 1.0, spider_silk: 0.6 } },
+  { id: 'gas_mask',         output: 'gas_mask',        amount: 1,    gameMinutes: 40,  station: 'workbench', blueprintId: 'bp_item_gas_mask',          ingredients: { chitin: 0.6, spider_silk: 0.5, coal: 0.8, iron_ingot: 0.3 } },
+  { id: 'air_filter',       output: 'air_filter',      amount: 1,    gameMinutes: 25,  station: 'workbench', blueprintId: 'bp_item_air_filter',          ingredients: { coal: 0.8, fiber: 0.6, iron_ingot: 0.2 } },
+  { id: 'chem_suit',        output: 'chem_suit',       amount: 1,    gameMinutes: 50,  station: 'workbench', blueprintId: 'bp_item_chem_suit',          ingredients: { spider_silk: 1.4, chitin: 1.2, iron_ingot: 0.8, fiber_rope: 3 } },
+  { id: 'bio_monitor',      output: 'bio_monitor',     amount: 1,    gameMinutes: 60,  station: 'workbench', blueprintId: 'bp_bio_monitor',         ingredients: { copper_ingot: 0.6, iron_ingot: 0.5, cable: 2, flowers: 0.15 } },
+  { id: 'geiger_counter',   output: 'geiger_counter',  amount: 1,    gameMinutes: 50,  station: 'workbench', blueprintId: 'bp_item_geiger_counter',         ingredients: { copper_ingot: 0.6, iron_ingot: 0.5, cable: 2, sulfur: 0.2 } },
+  { id: 'tox_sensor',       output: 'tox_sensor',      amount: 1,    gameMinutes: 45,  station: 'workbench', blueprintId: 'bp_item_tox_sensor',         ingredients: { copper_ingot: 0.5, iron_ingot: 0.4, cable: 1, coal: 0.3 } },
+  { id: 'acid_sensor',      output: 'acid_sensor',     amount: 1,    gameMinutes: 45,  station: 'workbench', blueprintId: 'bp_item_acid_sensor',         ingredients: { copper_ingot: 0.5, iron_ingot: 0.4, cable: 1, sulfur: 0.2 } },
+
+  // Тир 4 (Продв. стол — MVP 4)
+  { id: 'cooling_suit',     output: 'cooling_suit',    amount: 1,    gameMinutes: 55,  station: 'workbench', blueprintId: 'bp_item_cooling_suit',       ingredients: { spider_silk: 1.5, chitin: 1.2, copper_ingot: 1.0, coolant: 1.5 } },
+  { id: 'lead_container',   output: 'lead_container',  amount: 1,    gameMinutes: 40,  station: 'workbench', blueprintId: 'bp_item_lead_container',          ingredients: { lead_ingot: 2.5, iron_ingot: 1.0 } },
+  { id: 'ammo_std',         output: 'ammo_std',        amount: 10,   gameMinutes: 10,  station: 'workbench', blueprintId: 'bp_item_ammo_std',            ingredients: { copper_ingot: 0.15, lead_ingot: 0.15, gunpowder: 0.15 } },
+  { id: 'ammo_ap',          output: 'ammo_ap',         amount: 10,   gameMinutes: 14,  station: 'workbench', blueprintId: 'bp_item_ammo_ap',            ingredients: { iron_ingot: 0.25, copper_ingot: 0.15, gunpowder: 0.2 } },
+  { id: 'ammo_hp',          output: 'ammo_hp',         amount: 10,   gameMinutes: 12,  station: 'workbench', blueprintId: 'bp_item_ammo_hp',            ingredients: { lead_ingot: 0.25, copper_ingot: 0.15, gunpowder: 0.18 } },
+  { id: 'carbine',          output: 'carbine',         amount: 1,    gameMinutes: 55,  station: 'workbench', blueprintId: 'bp_item_carbine',            ingredients: { iron_ingot: 3.0, wood: 1.0, copper_ingot: 0.6 } },
+  { id: 'shotgun',          output: 'shotgun',         amount: 1,    gameMinutes: 50,  station: 'workbench', blueprintId: 'bp_item_shotgun',            ingredients: { iron_ingot: 3.2, wood: 1.0 } },
+  { id: 'assault_rifle',    output: 'assault_rifle',   amount: 1,    gameMinutes: 65,  station: 'workbench', blueprintId: 'bp_item_assault_rifle',            ingredients: { iron_ingot: 4.0, copper_ingot: 1.2, spider_silk: 0.5 } },
+  { id: 'flamethrower',     output: 'flamethrower',    amount: 1,    gameMinutes: 65,  station: 'workbench', blueprintId: 'bp_item_flamethrower',         ingredients: { iron_ingot: 3.8, copper_ingot: 1.5, fuel: 1.0 } },
+  { id: 'cryo_sprayer',     output: 'cryo_sprayer',    amount: 1,    gameMinutes: 65,  station: 'workbench', blueprintId: 'bp_item_cryo_sprayer',         ingredients: { iron_ingot: 3.5, copper_ingot: 1.8, coolant: 1.5 } },
+  { id: 'acid_sprayer',     output: 'acid_sprayer',    amount: 1,    gameMinutes: 65,  station: 'workbench', blueprintId: 'bp_item_acid_sprayer',         ingredients: { iron_ingot: 3.2, lead_ingot: 1.5, slime: 1.2, sulfur: 0.8 } },
+  { id: 'toxic_sprayer',    output: 'toxic_sprayer',   amount: 1,    gameMinutes: 65,  station: 'workbench', blueprintId: 'bp_item_toxic_sprayer',         ingredients: { iron_ingot: 3.2, copper_ingot: 1.2, slime: 1.5, red_berry: 0.5 } },
+  { id: 'elec_scanner',     output: 'elec_scanner',    amount: 1,    gameMinutes: 55,  station: 'workbench', blueprintId: 'bp_item_elec_scanner',       ingredients: { copper_ingot: 1.0, iron_ingot: 0.8, cable: 3, binoculars: 1 } },
+  { id: 'env_scanner',      output: 'env_scanner',     amount: 1,    gameMinutes: 65,  station: 'workbench', blueprintId: 'bp_item_env_scanner',       ingredients: { copper_ingot: 1.2, iron_ingot: 1.0, cable: 4, thermometer: 1, anemometer: 1 } },
+  { id: 'chem_medkit',      output: 'chem_medkit',     amount: 1,    gameMinutes: 20,  station: 'workbench', blueprintId: 'bp_item_chem_medkit',       ingredients: { flowers: 0.3, slime: 0.25, salt: 0.15, fiber: 0.3 } },
+  { id: 'antidote',         output: 'antidote',        amount: 1,    gameMinutes: 18,  station: 'workbench', blueprintId: 'bp_item_antidote',       ingredients: { red_berry: 0.2, slime: 0.2, coal: 0.2, salt: 0.1 } },
+  { id: 'repair_kit',       output: 'repair_kit',      amount: 1,    gameMinutes: 20,  station: 'workbench', blueprintId: 'bp_item_repair_kit',           ingredients: { iron_ingot: 1.2, copper_ingot: 0.4, polymer_resin: 0.5 } },
+
+  // Новые рецепты: биотопливо, консервирование, кислород
+  { id: 'biofuel_compost',  output: 'biofuel',         amount: 1.0,  gameMinutes: 14,  workbenchMinutes: 7, station: 'hand',      blueprintId: 'bp_struct_compost', ingredients: { compost: 1.0, leaves: 0.5 } },
+  { id: 'biofuel_spoiled',  output: 'biofuel',         amount: 0.9,  gameMinutes: 14,  workbenchMinutes: 7, station: 'hand',      blueprintId: 'bp_struct_compost', ingredients: { spoiled_food: 1.0, wood_chips: 0.5 } },
+  { id: 'can_meat',         output: 'canned_food',     amount: 1,    gameMinutes: 25,  station: 'workbench', blueprintId: 'bp_canning',        ingredients: { raw_meat: 0.45, iron_ingot: 0.2, salt: 0.05 } },
+  { id: 'can_fish',         output: 'canned_food',     amount: 1,    gameMinutes: 25,  station: 'workbench', blueprintId: 'bp_canning',        ingredients: { raw_fish: 0.5, iron_ingot: 0.2, salt: 0.05 } },
+  { id: 'can_potato',       output: 'canned_food',     amount: 1,    gameMinutes: 25,  station: 'workbench', blueprintId: 'bp_canning',        ingredients: { potato: 0.5, iron_ingot: 0.2, salt: 0.05 } },
+  { id: 'oxygen_tank',      output: 'oxygen_tank',     amount: 1,    gameMinutes: 45,  station: 'workbench', blueprintId: 'bp_oxygen_tank',    ingredients: { iron_ingot: 2.2, copper_ingot: 0.8, polymer_resin: 0.6 } },
+
+  // Тир 5–6 (Модули дрона, Удобрение, Переработчик — MVP 5)
+  { id: 'fertilizer',       output: 'fertilizer',      amount: 1.0,  gameMinutes: 12,  station: 'workbench', blueprintId: 'bp_item_fertilizer',     ingredients: { saltpeter: 0.5, slime: 0.5 } },
+  { id: 'drone_mod_battery',output: 'drone_mod_battery',amount: 1,   gameMinutes: 35,  station: 'workbench', blueprintId: 'bp_item_drone_battery',       ingredients: { iron_ingot: 1.5, copper_ingot: 1.5, sulfur: 0.6 } },
+  { id: 'drone_mod_solar',  output: 'drone_mod_solar', amount: 1,    gameMinutes: 30,  station: 'workbench', blueprintId: 'bp_item_drone_solar',       ingredients: { copper_ingot: 1.5, iron_ingot: 0.8, cable: 3 } },
+  { id: 'drone_mod_cargo',  output: 'drone_mod_cargo', amount: 1,    gameMinutes: 25,  station: 'workbench', blueprintId: 'bp_item_drone_cargo',       ingredients: { iron_ingot: 1.5, polymer_resin: 0.8 } },
+  { id: 'drone_mod_cockpit',output: 'drone_mod_cockpit',amount: 1,   gameMinutes: 45,  station: 'workbench', blueprintId: 'bp_item_drone_cockpit',       ingredients: { iron_ingot: 2.5, polymer_resin: 1.2, chitin: 1.0 } },
+
+  { id: 'proc_lead_plate',      output: 'lead_plate',        amount: 1, gameMinutes: 20, station: 'processor', blueprintId: 'bp_item_lead_plate', ingredients: { lead_ingot: 2.0, iron_ingot: 0.5 } },
+  { id: 'proc_refined_reagent', output: 'refined_reagent',   amount: 1, gameMinutes: 22, station: 'processor', blueprintId: 'bp_item_refined_reagent', ingredients: { slime: 1.0, salt: 0.5, polymer_resin: 0.5 } },
+  { id: 'proc_circuit_board',   output: 'circuit_board',     amount: 1, gameMinutes: 30, station: 'processor', blueprintId: 'bp_item_circuit_board', ingredients: { copper_ingot: 1.5, polymer_resin: 1.0, cable: 4 } },
+  { id: 'proc_processor',       output: 'processor',         amount: 1, gameMinutes: 45, station: 'processor', blueprintId: 'bp_item_processor', ingredients: { circuit_board: 2, refined_reagent: 1, bio_rare: 1, copper_ingot: 1.0 } },
+  { id: 'proc_hi_cap_battery',  output: 'hi_cap_battery',    amount: 1, gameMinutes: 40, station: 'processor', blueprintId: 'bp_item_hi_cap_battery', ingredients: { iron_ingot: 2.0, copper_ingot: 1.5, sulfur: 1.0, polymer_resin: 1.0 } },
+  { id: 'proc_energy_crystal',  output: 'energy_crystal',    amount: 1, gameMinutes: 50, station: 'processor', blueprintId: 'bp_item_energy_crystal', ingredients: { salt: 1.5, coolant: 1.0, sulfur: 1.0, refined_reagent: 1 } },
+  { id: 'proc_ai_chip',         output: 'ai_chip',           amount: 1, gameMinutes: 90, station: 'processor', blueprintId: 'bp_item_ai_chip', ingredients: { processor: 3, bio_exotic: 2, energy_crystal: 2, coolant: 2.0 } },
+  { id: 'bio_stim',             output: 'bio_stim',          amount: 1, gameMinutes: 25, station: 'processor', blueprintId: 'bp_item_bio_stim',   ingredients: { refined_reagent: 1, healroot: 0.3, bio_common: 1 } },
+  { id: 'antirad_pills',        output: 'antirad_pills',     amount: 2, gameMinutes: 25, station: 'processor', blueprintId: 'bp_item_antirad_pills',   ingredients: { refined_reagent: 1, salt: 0.4, bio_rare: 1 } },
+  { id: 'climate_suit',         output: 'climate_suit',      amount: 1, gameMinutes: 75, station: 'processor', blueprintId: 'bp_item_climate_suit',          ingredients: { processor: 1, hi_cap_battery: 1, polymer_resin: 3.0, coolant: 3.0, spider_silk: 2.0 } },
+  { id: 'rad_suit',             output: 'rad_suit',          amount: 1, gameMinutes: 75, station: 'processor', blueprintId: 'bp_item_rad_suit',          ingredients: { lead_plate: 3, polymer_resin: 3.0, refined_reagent: 2, chitin: 2.0 } },
+  { id: 'exoskeleton',          output: 'exoskeleton',       amount: 1, gameMinutes: 90, station: 'processor', blueprintId: 'bp_item_exoskeleton',          ingredients: { processor: 2, hi_cap_battery: 2, iron_ingot: 8.0, polymer_resin: 3.0 } },
+  { id: 'implant_ocular',       output: 'implant_ocular',    amount: 1, gameMinutes: 55, station: 'processor', blueprintId: 'bp_item_implant_ocular',   ingredients: { processor: 1, refined_reagent: 1, bio_rare: 1 } },
+  { id: 'implant_metabolic',    output: 'implant_metabolic', amount: 1, gameMinutes: 55, station: 'processor', blueprintId: 'bp_item_implant_metabolic',   ingredients: { processor: 1, refined_reagent: 1, bio_common: 2 } },
+  { id: 'implant_motor',        output: 'implant_motor',     amount: 1, gameMinutes: 60, station: 'processor', blueprintId: 'bp_item_implant_motor',   ingredients: { processor: 1, refined_reagent: 1, bio_rare: 1, polymer_resin: 1.0 } },
+  { id: 'implant_immune',       output: 'implant_immune',    amount: 1, gameMinutes: 65, station: 'processor', blueprintId: 'bp_item_implant_immune',   ingredients: { processor: 1, refined_reagent: 2, bio_exotic: 1 } },
+
+  // Пост-индустриальная 3D-печать (Молекулярный сборщик: минимум материалов, много EU и времени)
+  { id: 'mol_multitool',        output: 'mol_multitool',     amount: 1, gameMinutes: 90,  station: 'molecular', blueprintId: 'bp_ai_multitool',      ingredients: { iron_ingot: 1.0, polymer_resin: 0.8, energy_crystal: 1 } },
+  { id: 'mol_plasma_rifle',     output: 'mol_plasma_rifle',  amount: 1, gameMinutes: 110, station: 'molecular', blueprintId: 'bp_ai_plasma_rifle',      ingredients: { iron_ingot: 1.2, copper_ingot: 1.0, polymer_resin: 1.0, energy_crystal: 1 } },
+  { id: 'cryo_thermal_suit',    output: 'cryo_thermal_suit', amount: 1, gameMinutes: 140, station: 'molecular', blueprintId: 'bp_ai_extreme_suit',  ingredients: { polymer_resin: 2.0, coolant: 4.0, lead_plate: 2, hi_cap_battery: 1, processor: 2 } },
+  { id: 'ai_exoskeleton',       output: 'ai_exoskeleton',    amount: 1, gameMinutes: 160, station: 'molecular', blueprintId: 'bp_ai_exoskeleton',  ingredients: { iron_ingot: 3.0, polymer_resin: 2.0, hi_cap_battery: 2, processor: 2, bio_exotic: 1 } },
+]);
+
+REGISTRY.registerMany('furnaceRecipes', [
+  { id: 'smelt_iron',   input: 'iron_ore',   output: 'iron_ingot',   orePerIngot: 1.5, coalPerIngot: 0.5, amount: 1.0, gameMinutes: 25, ingredients: { iron_ore: 1.5, coal: 0.5 } },
+  { id: 'smelt_copper', input: 'copper_ore', output: 'copper_ingot', orePerIngot: 1.5, coalPerIngot: 0.4, amount: 1.0, gameMinutes: 20, ingredients: { copper_ore: 1.5, coal: 0.4 } },
+  { id: 'smelt_lead',   input: 'lead_ore',   output: 'lead_ingot',   orePerIngot: 1.5, coalPerIngot: 0.5, amount: 1.0, gameMinutes: 25, ingredients: { lead_ore: 1.5, coal: 0.5 } },
+]);
+
+export const RECIPES = REGISTRY.stores.recipes;
+export const FURNACE_RECIPES = REGISTRY.stores.furnaceRecipes;

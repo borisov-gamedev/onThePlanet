@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Planet Survival — GDD v1.1</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="game-root">
+    <!-- Игровое поле -->
+    <div id="viewport">
+      <div id="world-layer"></div>
+      <div id="aim-circle" class="hidden"></div>
+      <div id="night-overlay"></div>
+      <div id="beacon-layer"></div>
+    </div>
+
+    <!-- HUD -->
+    <div id="hud">
+      <!-- Окно погоды в верхнем левом углу -->
+      <div id="hud-top-left">
+        <div class="env-panel">
+          <div class="env-top-line">
+            <span id="env-day-season">Д1 • Весна • Облачно</span>
+            <span id="env-dark-badge" class="env-dark-badge hidden" title="Темно: исследования недоступны, крафт в 2 раза медленнее">Темно</span>
+            <span id="env-clock" class="env-clock hidden">08:00</span>
+          </div>
+          <div class="env-main-row">
+            <div class="env-dial-box" title="Положение Солнца и Луны (вращается в том числе при ускорении времени)">
+              <div class="env-dial-window">
+                <div class="env-dial-arc"></div>
+                <div id="env-dial-rotor">
+                  <div class="tld-sun-dot"></div>
+                  <div class="tld-moon-dot"></div>
+                </div>
+              </div>
+            </div>
+            <div class="wind-box" title="Направление и сила ветра (деления на стрелке; с датчиком ветра — м/с)">
+              <div class="wind-head">Ветер</div>
+              <div class="wind-svg-wrap" id="env-wind-svg"></div>
+              <div class="wind-ms hidden" id="env-wind-ms">0.0 м/с</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Витальные показатели и дебаффы (нижний левый угол) -->
+      <div id="hud-bottom-left">
+        <div class="debuffs">
+          <div class="cell cell-wet" id="cwet" style="display:none" title="Мокрый: ускоряет изменение температуры и сдвигает комфортный диапазон">
+            <div class="c-arr" id="awet"></div>
+            <div class="c-ico"><svg viewBox="0 0 24 24" fill="#38bdf8"><path d="M12 2.5c-5 5.4-7.5 9-7.5 12.3a7.5 7.5 0 0 0 15 0c0-3.3-2.5-6.9-7.5-12.3z"/></svg></div>
+            <div class="c-ft"><span id="vwet"></span></div>
+          </div>
+          <div class="cell" id="cfr" style="display:none" title="Замерзание (100% — смерть)">
+            <div class="c-arr" id="afr"></div>
+            <div class="c-ico"><svg viewBox="0 0 24 24" fill="#7dd3fc"><path d="M22 11h-4.17l3.24-3.24-1.41-1.42L15 11h-2V9l4.66-4.66-1.42-1.41L13 6.17V2h-2v4.17L7.76 2.93 6.34 4.34 11 9v2H9L4.34 6.34 2.93 7.76 6.17 11H2v2h4.17l-3.24 3.24 1.41 1.42L9 13h2v2l-4.66 4.66 1.42 1.41L11 17.83V22h2v-4.17l3.24 3.24 1.42-1.41L13 15v-2h2l4.66 4.66 1.41-1.42L17.83 13H22z"/></svg></div>
+            <div class="c-ft"><span id="vfr"></span></div>
+          </div>
+          <div class="cell" id="coh" style="display:none" title="Перегрев (100% — смерть)">
+            <div class="c-arr" id="aoh"></div>
+            <div class="c-ico"><svg viewBox="0 0 24 24" fill="#fb923c"><circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M19.8 4.2l-2.1 2.1M6.3 17.7l-2.1 2.1" stroke="#fb923c" stroke-width="2" stroke-linecap="round"/></svg></div>
+            <div class="c-ft"><span id="voh"></span></div>
+          </div>
+          <div class="cell cell-burn" id="cbr" style="display:none" title="Термический ожог (~20% HP/сек)! Сойдите с огня!">
+            <div class="c-ico"><svg viewBox="0 0 24 24" fill="#f97316"><path d="M12 2c-3.2 4.5-6 7.5-6 12a6 6 0 0 0 12 0c0-4.5-2.8-7.5-6-12zm0 16a3 3 0 0 1-3-3c0-1.8 1.2-3.3 3-5.4 1.8 2.1 3 3.6 3 5.4a3 3 0 0 1-3 3z"/></svg></div>
+            <div class="c-ft"><span style="color:#fca5a5">ОГОНЬ</span></div>
+          </div>
+          <div class="cell" id="cac" style="display:none">
+            <span class="shd" id="shd-ac"><svg viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg><span id="sac">2</span></span>
+            <div class="c-arr" id="aac"></div>
+            <div class="c-ico"><svg viewBox="0 0 24 24" fill="#a3e635"><path d="M9 3v2h1v4.5L5.2 18c-.7 1.2.2 2.7 1.6 2.7h10.4c1.4 0 2.3-1.5 1.6-2.7L14 9.5V5h1V3H9z"/></svg></div>
+            <div class="c-ft"><span id="vac"></span></div>
+          </div>
+          <div class="cell" id="ctx" style="display:none">
+            <span class="shd" id="shd-tx"><svg viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg><span id="stx">1</span></span>
+            <div class="c-arr" id="atx"></div>
+            <div class="c-ico"><svg viewBox="0 0 24 24" fill="#c084fc"><path d="M12 2a9 9 0 0 0-9 9c0 3.1 1.6 5.8 4 7.4V21h10v-2.6c2.4-1.6 4-4.3 4-7.4a9 9 0 0 0-9-9zm-3 11a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm6 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg></div>
+            <div class="c-ft"><span id="vtx"></span></div>
+          </div>
+          <div class="cell" id="crd" style="display:none">
+            <span class="shd" id="shd-rd"><svg viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg><span id="srd">0%</span></span>
+            <div class="c-arr" id="ard"></div>
+            <div class="c-ico"><svg viewBox="0 0 24 24" fill="#facc15"><path d="M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-2.8-1.6L5.7 2.3A10 10 0 0 0 2 11h7c0-.9.4-1.8 1.2-2.6zm5.6 0c.8.8 1.2 1.7 1.2 2.6h7a10 10 0 0 0-3.7-8.7l-3.5 6.1zM12 15c-.6 0-1.1-.2-1.5-.5L7 20.6a10 10 0 0 0 10 0l-3.5-6.1c-.4.3-.9.5-1.5.5z"/></svg></div>
+            <div class="c-ft"><span id="vrd"></span></div>
+          </div>
+        </div>
+
+        <div class="hud-panel">
+          <div class="row">
+            <div class="ico" id="ihp"><svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></div>
+            <div class="bar-col"><div class="val" id="vhp"></div><div class="track"><div class="fill" id="bhp"></div></div></div>
+            <div class="v-arr" id="ahp"></div>
+          </div>
+          <div class="row">
+            <div class="ico" id="ikc"><svg viewBox="0 0 24 24"><path d="M11 9H9V2H7v7H5V2H3v7c0 2.12 1.66 3.84 3.75 3.97V22h2.5v-9.03C11.34 12.84 13 11.12 13 9V2h-2v7zm5-3v8h2.5v8H21V2c-2.76 0-5 2.24-5 4z"/></svg></div>
+            <div class="bar-col"><div class="val" id="vkc"></div><div class="track"><div class="fill" id="bkc"></div></div></div>
+            <div class="v-arr" id="akc"></div>
+          </div>
+          <div class="row">
+            <div class="ico" id="iwt"><svg viewBox="0 0 24 24"><path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8z"/></svg></div>
+            <div class="bar-col"><div class="val" id="vwt"></div><div class="track"><div class="fill" id="bwt"></div></div></div>
+            <div class="v-arr" id="awt"></div>
+          </div>
+          <div class="row">
+            <div class="ico" id="ien"><svg viewBox="0 0 24 24"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></svg></div>
+            <div class="bar-col"><div class="val" id="ven"></div><div class="track"><div class="fill" id="ben"></div></div></div>
+            <div class="v-arr" id="aen"></div>
+          </div>
+          <div class="row">
+            <div class="ico" id="itm"></div>
+            <div class="bar-col">
+              <div class="t-top">
+                <span class="t-lim" id="tlim-min" style="left:38%">14°</span>
+                <span class="t-lim" id="tlim-max" style="left:62%">32°</span>
+                <span class="t-cur" id="vtm"></span>
+              </div>
+              <div class="t-bar"><div class="s1"></div><div class="s2"></div><div class="s3"></div><div class="pin" id="pin"></div></div>
+            </div>
+            <div class="v-arr" id="atm"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Баннер укрытия в палатке / спальном мешке -->
+      <div id="tent-hide-banner" class="hidden">Вы в укрытии — нажмите WASD, чтобы выйти</div>
+
+      <div id="inspect-tooltip" class="hidden"></div>
+
+      <!-- Индикатор ускорения времени -->
+      <div id="task-overlay" class="hidden">
+        <div class="tld-card">
+          <div class="task-ring-wrap">
+            <svg class="task-ring-svg" viewBox="0 0 80 80">
+              <circle class="task-ring-bg" cx="40" cy="40" r="33" />
+              <circle class="task-ring-fill" id="task-ring-fill" cx="40" cy="40" r="33" stroke-dasharray="207.35" stroke-dashoffset="207.35" />
+            </svg>
+            <div class="task-ring-text" id="task-ring-text">0 мин</div>
+          </div>
+          <div id="task-title">Действие...</div>
+          <button id="task-cancel-btn">Отмена (Esc)</button>
+        </div>
+      </div>
+
+      <div id="event-log"></div>
+
+      <div id="hud-bottom">
+        <div id="hotbar"></div>
+      </div>
+
+      <button id="btn-drop-sack" class="sq-hud-btn hidden" title="Аварийный сброс рюкзака (G)">
+        <span class="sq-key">G</span>
+        <span class="sq-ico" id="btn-ico-sack"></span>
+      </button>
+
+      <button id="btn-open-sleep" class="sq-hud-btn" title="Лечь спать в любом месте (Z)">
+        <span class="sq-key">Z</span>
+        <span class="sq-ico" id="btn-ico-sleep"></span>
+      </button>
+
+      <button id="btn-open-map" class="sq-hud-btn" title="Интерактивная карта и метки (M)">
+        <span class="sq-key">M</span>
+        <span class="sq-ico" id="btn-ico-map"></span>
+      </button>
+
+      <button id="btn-open-build" class="sq-hud-btn" title="Строительство и разборка (B)">
+        <span class="sq-key">B</span>
+        <span class="sq-ico" id="btn-ico-build"></span>
+      </button>
+
+      <button id="btn-open-inv" class="sq-hud-btn" title="Инвентарь, крафт и предметы поблизости (Tab / I)">
+        <span class="sq-key">I</span>
+        <span class="sq-ico" id="btn-ico-inv"></span>
+      </button>
+
+      <div id="controls-hint">
+        <b>WASD</b> — бег • <b>Shift</b> — шаг • <b>1–7</b> — пояс • <b>ЛКМ</b> — добыча/действие • <b>ПКМ</b> — куст/бросок • <b>Z</b> — спать • <b>M</b> — карта • <b>B</b> — стройка • <b>I</b> — инвентарь
+      </div>
+    </div>
+
+    <!-- Окно инвентаря (Сетка 7×5, пояс 7×1, правая панель во всю высоту) -->
+    <div id="modal-inventory" class="modal hidden">
+      <div class="inventory-window">
+        <div class="weight-section">
+          <span class="weight-header">Общий вес</span>
+          <div class="weight-bar-bg"><div class="weight-bar-fill" id="weight-bar"></div></div>
+          <span class="weight-text-display" id="weight-text">0.0 / 15.0 кг</span>
+          <span class="weight-speed-display" id="weight-speed">6.0 км/ч</span>
+          <button id="btn-close-inv" class="close-btn">✕</button>
+        </div>
+
+        <div class="inv-body-layout">
+          <div class="inv-left-col">
+            <div class="inv-top-panels">
+              <div class="equipment-panel">
+                <div class="panel-title">Снаряжение</div>
+                <div class="equip-dual-grid">
+                  <!-- 5 слотов экипировки -->
+                  <div class="equip-col">
+                    <div class="equip-col-lbl">Экип.</div>
+                    <div class="equip-row" title="Головной убор (шляпа, шапка, шлем)">
+                      <div class="equip-icon-bg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 15c0-5 3.5-9 8-9s8 4 8 9"/><path d="M2 15h20"/><circle cx="12" cy="4.5" r="1.5"/></svg></div>
+                      <div class="slot" data-slot-type="head" data-slot-id="head"></div>
+                    </div>
+                    <div class="equip-row" title="Защита органов дыхания (маска, балаклава, противогаз)">
+                      <div class="equip-icon-bg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 10a6 6 0 0 1 12 0v4c0 3-2.5 5-6 5s-6-2-6-5v-4z"/><circle cx="9.2" cy="11" r="1.7"/><circle cx="14.8" cy="11" r="1.7"/><circle cx="12" cy="16" r="2"/></svg></div>
+                      <div class="slot" data-slot-type="respirator" data-slot-id="respirator"></div>
+                    </div>
+                    <div class="equip-row" title="Верхняя одежда (тёплая куртка, плащ от жары)">
+                      <div class="equip-icon-bg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 5l4-2h4l4 2 3 5-3 2-1-3v11H7V9l-1 3-3-2z"/><path d="M12 5v15"/></svg></div>
+                      <div class="slot" data-slot-type="outerwear" data-slot-id="outerwear"></div>
+                    </div>
+                    <div class="equip-row" title="Бронежилет (защитный жилет, бронежилет)">
+                      <div class="equip-icon-bg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 4h3l2 2 2-2h3l2 4-2 2v10H7V10L5 8l2-4z"/><rect x="9.5" y="10" width="5" height="6" rx="1"/></svg></div>
+                      <div class="slot" data-slot-type="armor" data-slot-id="armor"></div>
+                    </div>
+                    <div class="equip-row" title="Рюкзак (увеличивает максимальный переносимый вес)">
+                      <div class="equip-icon-bg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="6" width="14" height="15" rx="2"/><path d="M8 6V4a4 4 0 0 1 8 0v2"/><rect x="8.5" y="12" width="7" height="5" rx="1"/></svg></div>
+                      <div class="slot" data-slot-type="backpack" data-slot-id="backpack"></div>
+                    </div>
+                  </div>
+
+                  <!-- 5 слотов датчиков -->
+                  <div class="equip-col">
+                    <div class="equip-col-lbl">Датчики</div>
+                    <div class="equip-row" title="Слот датчика 1 (весы, термометр, часы, датчик ветра, биодатчик)">
+                      <div class="equip-icon-bg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M8 12h2l1.5-3 2 6 1.5-3H16"/></svg></div>
+                      <div class="slot" data-slot-type="sensor" data-slot-id="sensor-1"></div>
+                    </div>
+                    <div class="equip-row" title="Слот датчика 2">
+                      <div class="equip-icon-bg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M8 12h2l1.5-3 2 6 1.5-3H16"/></svg></div>
+                      <div class="slot" data-slot-type="sensor" data-slot-id="sensor-2"></div>
+                    </div>
+                    <div class="equip-row" title="Слот датчика 3">
+                      <div class="equip-icon-bg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M8 12h2l1.5-3 2 6 1.5-3H16"/></svg></div>
+                      <div class="slot" data-slot-type="sensor" data-slot-id="sensor-3"></div>
+                    </div>
+                    <div class="equip-row" title="Слот датчика 4">
+                      <div class="equip-icon-bg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M8 12h2l1.5-3 2 6 1.5-3H16"/></svg></div>
+                      <div class="slot" data-slot-type="sensor" data-slot-id="sensor-4"></div>
+                    </div>
+                    <div class="equip-row" title="Слот датчика 5">
+                      <div class="equip-icon-bg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M8 12h2l1.5-3 2 6 1.5-3H16"/></svg></div>
+                      <div class="slot" data-slot-type="sensor" data-slot-id="sensor-5"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid-panel">
+                <div class="grid-header-row">
+                  <span class="grid-header-title">Инвентарь</span>
+                  <button id="btn-sort-mass" class="sort-btn" title="Объединить стаки и отсортировать по убыванию массы">Сорт: по массе</button>
+                  <button id="btn-sort-type" class="sort-btn" title="Сначала ресурсы по массе, затем предметы по массе">Сорт: ресурс / предмет</button>
+                </div>
+                <div class="inventory-grid" id="inventory-grid"></div>
+              </div>
+            </div>
+
+            <div class="belt-section">
+              <div class="belt-title">Пояс:</div>
+              <div class="belt-slots" id="belt-slots"></div>
+            </div>
+          </div>
+
+          <div class="crafting-panel">
+            <div class="right-panel-tabs" id="right-panel-tabs">
+              <button type="button" class="rpanel-tab active" id="tab-primary" data-tab="primary">Крафт</button>
+              <button type="button" class="rpanel-tab" id="tab-nearby" data-tab="nearby">
+                Поблизости <span class="tab-badge hidden" id="nearby-count-badge">0</span>
+              </button>
+            </div>
+            <div class="panel-title hidden" id="right-panel-title">Крафт</div>
+            <div class="recipe-grid" id="recipe-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Окно интерактивной карты (M) -->
+    <div id="modal-map" class="modal hidden">
+      <div class="map-window">
+        <div class="struct-header">
+          <strong>Интерактивная карта (M) — Колёсико: масштаб • Наведите на имя метки для описания</strong>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button id="map-zoom-in" class="sort-btn">+</button>
+            <button id="map-zoom-out" class="sort-btn">−</button>
+            <button id="map-center-btn" class="sort-btn">На игрока</button>
+            <button id="btn-close-map" class="close-btn">✕</button>
+          </div>
+        </div>
+        <div class="map-body">
+          <div id="map-canvas-wrap" title="Колёсико мыши — масштаб; перетаскивание — панорама; клик ЛКМ — точка для метки"></div>
+          <div class="map-sidebar">
+            <div class="map-form">
+              <b>Поставить метку</b>
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <span class="subtext" id="mk-coords-lbl">X: 0 м, Y: 0 м</span>
+                <button id="mk-use-player-pos" class="sort-btn" style="padding:2px 6px;font-size:10px">Мои коорд.</button>
+              </div>
+              <input type="text" id="mk-title-in" placeholder="Название метки..." maxlength="24" />
+              <input type="text" id="mk-desc-in" placeholder="Описание (при наведении)..." maxlength="90" />
+              <div class="subtext">Иконка метки:</div>
+              <div class="mk-ico-picker" id="mk-icon-picker"></div>
+              <button id="mk-add-btn" class="craft-btn" style="padding:7px">Добавить метку</button>
+            </div>
+            <div class="panel-title" style="margin-bottom:2px">Метки на карте</div>
+            <div id="map-marker-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Центральное окно деталей крафта -->
+    <div id="craft-modal-overlay" class="hidden">
+      <div class="craft-modal">
+        <div class="modal-head-row">
+          <div class="craft-modal-top">
+            <div class="craft-modal-ico" id="cmodal-ico"></div>
+            <div>
+              <h3 class="item-modal-title" id="cmodal-title">Предмет</h3>
+              <p class="item-modal-desc" id="cmodal-desc"></p>
+            </div>
+          </div>
+          <button id="cmodal-close-x" class="close-btn">✕</button>
+        </div>
+        <div class="craft-modal-reqs" id="cmodal-reqs"></div>
+        <div class="craft-qty-box">
+          <div class="craft-qty-head">
+            <span>Количество для крафта:</span>
+            <span id="cmodal-time" class="subtext">10 мин</span>
+          </div>
+          <input type="range" id="cmodal-slider" min="1" max="1" value="1" />
+          <div class="input-row">
+            <button id="cmodal-dec" class="unit-toggle">−</button>
+            <input type="number" id="cmodal-qty" min="1" value="1" />
+            <button id="cmodal-inc" class="unit-toggle">+</button>
+            <button id="cmodal-max" class="unit-toggle" style="width:auto;padding:5px 10px">Макс</button>
+          </div>
+        </div>
+        <div class="item-modal-actions">
+          <button class="btn-confirm" id="cmodal-confirm">Создать</button>
+          <button class="btn-cancel" id="cmodal-cancel">Закрыть</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Универсальное всплывающее окно действий -->
+    <div id="action-modal-overlay" class="hidden">
+      <div class="action-modal">
+        <div class="modal-head-row">
+          <h3 class="item-modal-title" id="amodal-title" style="flex:1;text-align:center">Действие</h3>
+          <button id="amodal-close-x" class="close-btn">✕</button>
+        </div>
+        <div id="amodal-body" style="display:flex;flex-direction:column;gap:10px"></div>
+      </div>
+    </div>
+
+    <!-- Модалка действий / разделения предмета -->
+    <div id="item-modal-overlay" class="hidden">
+      <div class="item-modal">
+        <div class="modal-head-row">
+          <div>
+            <h3 class="item-modal-title" id="imodal-title">Предмет</h3>
+            <p class="item-modal-desc" id="imodal-desc">Описание</p>
+            <p class="item-modal-meta hidden" id="imodal-meta"></p>
+          </div>
+          <button id="imodal-close-x" class="close-btn">✕</button>
+        </div>
+
+        <div class="item-modal-extra hidden" id="imodal-extra-actions"></div>
+
+        <div class="item-modal-controls">
+          <input type="range" id="imodal-slider" min="0" max="100" value="0" />
+          <div class="btn-row">
+            <button data-frac="0.125">1/8</button>
+            <button data-frac="0.25">1/4</button>
+            <button data-frac="0.5">1/2</button>
+            <button data-frac="1">Всё</button>
+          </div>
+          <div class="input-row">
+            <input type="number" id="imodal-input" min="0" step="any" />
+            <div class="unit-toggle" id="imodal-unit-toggle">кг</div>
+            <span class="unit-label" id="imodal-unit-label" style="display:none;">шт</span>
+          </div>
+        </div>
+
+        <div class="item-modal-actions">
+          <button class="btn-eat hidden" id="imodal-eat-selected">Съесть</button>
+          <button class="btn-confirm" id="imodal-confirm">Выбросить</button>
+          <button class="btn-cancel" id="imodal-cancel">Отмена</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Отдельная плашка подтверждения разборки структуры -->
+    <div id="dismantle-confirm-overlay" class="hidden">
+      <div class="dismantle-modal">
+        <h3 class="item-modal-title" id="dismantle-confirm-title">Разобрать структуру ?</h3>
+        <div class="item-modal-desc" id="dismantle-confirm-desc"></div>
+        <div class="item-modal-actions">
+          <button class="btn-cancel" id="dismantle-confirm-yes">Разобрать</button>
+          <button class="btn-confirm" id="dismantle-confirm-no">Отмена</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Окно выбора структуры для постройки (B) -->
+    <div id="modal-build" class="modal hidden">
+      <div class="struct-window">
+        <div class="struct-header">
+          <strong>Строительство</strong>
+          <button id="btn-close-build" class="close-btn">✕</button>
+        </div>
+        <div id="build-cat-tabs" class="build-cat-tabs"></div>
+        <div id="build-list" class="build-grid"></div>
+      </div>
+    </div>
+
+    <!-- Окно структуры / водоёма -->
+    <div id="modal-structure" class="modal hidden">
+      <div class="struct-window">
+        <div class="struct-header">
+          <strong id="struct-modal-title">Структура</strong>
+          <button id="btn-close-struct" class="close-btn">✕</button>
+        </div>
+        <div id="struct-modal-body" class="struct-body"></div>
+      </div>
+    </div>
+
+    <!-- Окно возрождения при смерти -->
+    <div id="modal-death" class="modal hidden">
+      <div class="death-window">
+        <h2>Вы погибли</h2>
+        <p id="death-reason">Весь ваш инвентарь и экипировка остались на месте смерти.</p>
+        <p class="subtext">Вещи на месте смерти отмечены маячком и не исчезнут. Изученные чертежи сохраняются в памяти.</p>
+        <div id="respawn-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
