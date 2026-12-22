@@ -22,8 +22,6 @@ import { UI } from './ui.js';
 import { StructureUI } from './structureUI.js';
 import { MenuUI } from './ui/menuUI.js';
 import { CreativeUI } from './ui/creativeUI.js';
-import { BotRunner } from './systems/bot/botRunner.js';
-import { BotUI } from './ui/botUI.js';
 import { AtmosphereFX } from './systems/atmosphere.js';
 
 const AUTOSAVE_INTERVAL_SEC = 5 * 60; // Автосохранение каждые 5 минут
@@ -78,7 +76,8 @@ let activeDebuffAlert = null;
 let gameSessionActive = false, autoSaveTimer = 0;
 const gameStats = { killsCount: 0, deathsCount: 0, craftedCount: 0, sandboxMode: false };
 
-const creativeState = {
+const CREATIVE_STORAGE_KEY = 'ps_creative_state_v1';
+const DEFAULT_CREATIVE_STATE = {
   enabled: false,
   godMode: false,
   instantBuild: false,
@@ -90,6 +89,41 @@ const creativeState = {
   speedMult: 1,
   timeSpeedMult: 1,
 };
+
+function loadCreativeState() {
+  const out = { ...DEFAULT_CREATIVE_STATE };
+  try {
+    const raw = localStorage.getItem(CREATIVE_STORAGE_KEY);
+    if (!raw) return out;
+    const p = JSON.parse(raw);
+    if (!p || typeof p !== 'object') return out;
+    for (const k of ['enabled', 'godMode', 'instantBuild', 'showAllBuilds', 'instantCraft', 'noOverload', 'infinitePower', 'mapTeleport']) {
+      if (typeof p[k] === 'boolean') out[k] = p[k];
+    }
+    if (Number.isFinite(Number(p.speedMult))) out.speedMult = Math.max(0.5, Math.min(10, Number(p.speedMult)));
+    if (Number.isFinite(Number(p.timeSpeedMult))) out.timeSpeedMult = Math.max(0, Math.min(300, Number(p.timeSpeedMult)));
+  } catch (_e) { /* ignore */ }
+  return out;
+}
+
+function saveCreativeState() {
+  try {
+    localStorage.setItem(CREATIVE_STORAGE_KEY, JSON.stringify({
+      enabled: Boolean(creativeState.enabled),
+      godMode: Boolean(creativeState.godMode),
+      instantBuild: Boolean(creativeState.instantBuild),
+      showAllBuilds: Boolean(creativeState.showAllBuilds),
+      instantCraft: Boolean(creativeState.instantCraft),
+      noOverload: Boolean(creativeState.noOverload),
+      infinitePower: Boolean(creativeState.infinitePower),
+      mapTeleport: Boolean(creativeState.mapTeleport),
+      speedMult: Number(creativeState.speedMult) || 1,
+      timeSpeedMult: creativeState.timeSpeedMult ?? 1,
+    }));
+  } catch (_e) { /* ignore */ }
+}
+
+const creativeState = loadCreativeState();
 let crSpawnSeq = 1;
 
 function syncCreativeFlags() {
@@ -802,8 +836,6 @@ function resetTransientUIState() {
   ui.toggleInventory(false); ui.toggleMap(false); ui.showDeathModal(false); ui.hideInspectTooltip();
   structureUI.closeDismantleConfirm(); structureUI.closeActionModal(); structureUI.closeStructure(); structureUI.toggleBuildMenu(false);
   if (typeof creativeUI !== 'undefined') creativeUI.toggle(false);
-  if (typeof botRunner !== 'undefined') botRunner.pause();
-  if (typeof botUI !== 'undefined') { botUI.toggle(false); botUI.updateTurboBanner(null); }
   document.getElementById('modal-victory')?.classList.add('hidden');
   const logEl = document.getElementById('event-log');
   if (logEl) logEl.innerHTML = '';
@@ -833,6 +865,7 @@ function startNewGame(saveName) {
   const meta = saveManager.createSaveMeta(saveName);
   resetTransientUIState();
   resetAllSystemsForNewGame(meta.worldSeed);
+  syncCreativeFlags();
   ensureChunksAndSpawn(true);
   world.revealFogAround(player.x, player.y, CONFIG.FOG_REVEAL_RADIUS_M || 22, true);
   world.syncTentMarkers(structures);
@@ -856,6 +889,7 @@ function loadExistingSave(saveId) {
   saveManager.activeSaveId = saveId;
   resetTransientUIState();
   saveManager.applySnapshot(snap, getAllSystems());
+  syncCreativeFlags();
   ensureChunksAndSpawn(true);
   world.revealFogAround(player.x, player.y, CONFIG.FOG_REVEAL_RADIUS_M || 22, true);
   world.syncTentMarkers(structures);
@@ -878,6 +912,7 @@ function loadExistingSave(saveId) {
 
 function openMainMenu() {
   clearInput();
+  hoveredRef = null; hoveredTarget = null; pinnedMobRef = null;
   ui.hideInspectTooltip();
   if (gameSessionActive && saveManager.activeSaveId) {
     saveManager.saveCurrentGame(getAllSystems());
@@ -998,6 +1033,7 @@ function giveItemCreative(id, qty = 1) {
 }
 
 function refreshCreativeRelatedUI() {
+  saveCreativeState();
   syncCreativeFlags();
   if (ui.isModalOpen) ui.renderInventoryModal(player, research, currentLightLevel);
   if (structureUI.isBuildOpen) structureUI.renderBuildMenu(research, inventory);
@@ -1241,51 +1277,6 @@ const creativeUI = new CreativeUI(creativeState, {
     }
   },
 });
-
-const botRunner = new BotRunner();
-const botUI = new BotUI(botRunner, {
-  getContext: () => getAllSystems(),
-  onBeforeStart: () => {
-    clearActionModes(); clearDebuffAlertState(); clearInput();
-    ui.toggleInventory(false); ui.toggleMap(false);
-    structureUI.closeActionModal(); structureUI.closeStructure(); structureUI.toggleBuildMenu(false);
-    creativeUI.toggle(false);
-    botUI.toggle(false);
-  },
-});
-let botTurboTimer = null;
-function stopBotTurboPump() {
-  if (botTurboTimer !== null) { clearTimeout(botTurboTimer); botTurboTimer = null; }
-}
-function ensureBotTurboPump() {
-  if (botTurboTimer !== null || !botRunner.isTurboActive()) return;
-  const pump = () => {
-    botTurboTimer = null;
-    if (!gameSessionActive || menuUI.isOpen || debuffPauseActive || !botRunner.isTurboActive()) {
-      botUI.updateTurboBanner(null, true);
-      return;
-    }
-    const sys = getAllSystems();
-    botRunner.runFrame(sys, 0, 44);
-    botUI.updateTurboBanner(sys);
-    if (botRunner.isTurboActive()) botTurboTimer = setTimeout(pump, 0);
-    else botUI.updateTurboBanner(null, true);
-  };
-  botTurboTimer = setTimeout(pump, 0);
-}
-
-botRunner.onCheckpoint = ({ kind, reason, sys }) => {
-  stopBotTurboPump();
-  botUI.updateTurboBanner(null, true);
-  renderer.camX = null; renderer.camY = null;
-  world.revealFogAround(player.x, player.y, CONFIG.FOG_REVEAL_RADIUS_M || 22, true);
-  world.syncTentMarkers(structures);
-  ui.addLog(`[БОТ] ${reason}`, kind === 'deadlock' ? 'danger' : '');
-  botUI.syncHudBadge();
-  botUI.tab = kind === 'tier' ? 'tiers' : kind === 'deadlock' ? 'steps' : 'control';
-  botUI.toggle(true);
-};
-
 window.addEventListener('beforeunload', () => {
   if (gameSessionActive && saveManager.activeSaveId) saveManager.saveCurrentGame(getAllSystems());
 });
@@ -2190,7 +2181,7 @@ function attackMelee(explicitTarget = null, explicitKind = null) {
 
 const isAnyModalOpen = () => {
   const vic = document.getElementById('modal-victory');
-  return menuUI.isOpen || ui.isModalOpen || ui.isCraftModalOpen || ui.isItemModalOpen || ui.isMapOpen || ui.isDebuffAlertOpen || (typeof ui.isDebuffInfoOpen === 'boolean' && ui.isDebuffInfoOpen) || structureUI.isAnyOpen || (typeof creativeUI !== 'undefined' && creativeUI.isOpen) || (typeof botUI !== 'undefined' && botUI.isOpen) || Boolean(vic && !vic.classList.contains('hidden'));
+  return menuUI.isOpen || ui.isModalOpen || ui.isCraftModalOpen || ui.isItemModalOpen || ui.isMapOpen || ui.isDebuffAlertOpen || (typeof ui.isDebuffInfoOpen === 'boolean' && ui.isDebuffInfoOpen) || structureUI.isAnyOpen || (typeof creativeUI !== 'undefined' && creativeUI.isOpen) || Boolean(vic && !vic.classList.contains('hidden'));
 };
 
 window.addEventListener('keydown', (e) => {
@@ -2240,7 +2231,6 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyM') { clearActionModes(); structureUI.closeActionModal(); structureUI.closeStructure(); structureUI.toggleBuildMenu(false); ui.toggleMap(); }
   if (e.code === 'KeyZ' && !isAnyModalOpen()) openGroundOrShelterSleep();
   if (e.code === 'KeyX' && !isAnyModalOpen()) toggleAreaSelectMode();
-  if (e.code === 'F8') { e.preventDefault(); clearActionModes(); botUI.toggle(); return; }
   if (e.code === 'F9') { e.preventDefault(); clearActionModes(); creativeUI.toggle(); return; }
   if (e.code === 'KeyT') {
     if (structureUI.isResearchPreviewOpen) structureUI.closeStructure();
@@ -2262,7 +2252,6 @@ window.addEventListener('keydown', (e) => {
     else if (ui.isItemModalOpen) ui.closeItemModal();
     else if (ui.isDebuffInfoOpen) ui.closeDebuffInfo();
     else if (creativeUI.isOpen) creativeUI.toggle(false);
-    else if (botUI.isOpen) botUI.toggle(false);
     else if (ui.isMapOpen) ui.toggleMap(false);
     else if (structureUI.isAnyOpen) { structureUI.closeStructure(); structureUI.toggleBuildMenu(false); }
     else if (ui.isModalOpen) ui.toggleInventory(false);
@@ -2697,31 +2686,6 @@ function loop(ts) {
     return;
   }
 
-  if (botRunner.running) {
-    const sys = getAllSystems();
-    if (botRunner.isTurboActive()) {
-      ensureBotTurboPump();
-      requestAnimationFrame(loop);
-      return;
-    }
-    stopBotTurboPump();
-    botRunner.runFrame(sys, realDt);
-    botUI.updateTurboBanner(sys);
-    if (botRunner.isLiveActive()) {
-      renderer.render({
-        player, world, entities, structures, powerGrid, logistics, lightLevel: currentLightLevel, skyLightLevel: time.getSkyLightLevel(), ambientTemp: getAmbientAtPlayer(),
-        isModalOpen: isAnyModalOpen(), placingKind: null, placingOptions: {}, plantingSprout: null,
-        cableMode: { active: false }, logisticsMode: { active: false }, tunnelMode: { active: false }, dismantleMode: false, areaSelectMode: null,
-        mountedVehicle: vehicles.getMounted(structures), selectedEntityRef: null, mouseScreen, realDt,
-      });
-      ui.updateHUD(player, time, time.getSkyLightLevel(), vehicles.getMounted(structures));
-      requestAnimationFrame(loop);
-      return;
-    }
-  } else {
-    botUI.updateTurboBanner(null);
-  }
-
   ensureChunksAndSpawn();
 
   const P = CONFIG.PLAYER;
@@ -2975,10 +2939,17 @@ function loop(ts) {
         }
       }
     } else tooltipRefreshTimer = 0;
-  } else { tooltipRefreshTimer = 0; hoverHideTimer = 0; pinHideTimer = 0; }
+  } else {
+    if (hoveredRef || hoveredTarget || pinnedMobRef) {
+      hoveredRef = null; hoveredTarget = null; pinnedMobRef = null;
+      ui.hideInspectTooltip();
+    }
+    tooltipRefreshTimer = 0; hoverHideTimer = 0; pinHideTimer = 0;
+  }
 
   ui.updateHUD(player, time, currentLightLevel, mounted);
   requestAnimationFrame(loop);
 }
 
+syncCreativeFlags();
 requestAnimationFrame(loop);

@@ -1,19 +1,19 @@
-// BOT_RUNNER_TURBO_V2
+// BOT_RUNNER_CRITICAL_V3
 import { REGISTRY } from '../../registry.js';
 import { CONFIG, CATALOG } from '../../config.js';
 import { STRUCTURE_DEFS } from '../structures.js';
 import { planCraft } from '../craftPlanner.js';
 import { COOLING_UPGRADES } from '../research.js';
-import { BotBrain } from './botBrain.js';
+import { BotBrain, getRequiredTierNodes, getRequiredResearchSet } from './botBrain.js';
 import { BotTelemetry } from './botTelemetry.js';
 
-function getTierNodes(tier) {
-  return REGISTRY.list('research').filter(n => !n.requiresAiCore && (n.tier || 1) === tier);
-}
-
 function isTierComplete(research, tier) {
-  const nodes = getTierNodes(tier);
-  return nodes.length > 0 && nodes.every(n => research.isUnlocked(n.id));
+  const nodes = getRequiredTierNodes(tier);
+  if (!nodes.length) {
+    const all = REGISTRY.list('research').filter(n => !n.requiresAiCore && (n.tier || 1) === tier);
+    return all.length > 0 && all.every(n => research.isUnlocked(n.id));
+  }
+  return nodes.every(n => research.isUnlocked(n.id));
 }
 
 function isUpToTierComplete(research, maxTier) {
@@ -87,20 +87,17 @@ export class BotRunner {
     this.profile = profile;
     this.brain.profile = profile;
     this.telemetry.profile = profile;
+    this.telemetry.startedMidGame = sys.research.unlocked.size > 0 || sys.structures.structures.some(s => s.built);
     const tm = /^tier_(\d)$/.exec(goal);
     this.maxTier = tm ? Number(tm[1]) : 6;
     this.goalStartResearchCount = sys.research.unlocked.size;
-    if (goal.startsWith('days_')) {
-      const d = Number(goal.replace('days_', '')) || 10;
-      this.goalTargetHours = sys.time.totalGameHours + d * 24;
-    } else {
-      this.goalTargetHours = 0;
-    }
+    this.goalTargetHours = goal.startsWith('days_') ? sys.time.totalGameHours + (Number(goal.replace('days_', '')) || 10) * 24 : 0;
     this.lastResearchProgressH = sys.time.totalGameHours;
     this.currentAction = null;
     this.actionState = null;
     this.lastStopReason = '';
     this.resetCaches();
+    this.telemetry.syncResearchSnapshot(sys.research, this.maxTier);
     this.running = true;
     this.statusLine = 'Запуск...';
     sys.time.cancelTask();
@@ -142,6 +139,7 @@ export class BotRunner {
 
   finishCheckpoint(sys, reason, kind = 'checkpoint') {
     this.flushPendingSlowSystems(sys);
+    this.telemetry.syncResearchSnapshot(sys.research, this.maxTier);
     this.running = false;
     this.currentAction = null;
     this.actionState = null;
@@ -159,7 +157,6 @@ export class BotRunner {
     const key = `${pCx},${pCy}`;
     if (!force && key === this._lastChunkKey) return;
     this._lastChunkKey = key;
-
     world.ensureChunksAround(player.x, player.y, 2);
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
@@ -174,12 +171,8 @@ export class BotRunner {
 
   hasNearbyHostile(sys, radiusM = 16) {
     const { player, entities } = sys;
-    for (let i = 0; i < entities.monsters.length; i++) {
-      const m = entities.monsters[i];
-      if (Math.abs(m.x - player.x) <= radiusM && Math.abs(m.y - player.y) <= radiusM) return true;
-    }
-    for (let i = 0; i < entities.animals.length; i++) {
-      const a = entities.animals[i];
+    for (const m of entities.monsters) if (Math.abs(m.x - player.x) <= radiusM && Math.abs(m.y - player.y) <= radiusM) return true;
+    for (const a of entities.animals) {
       if ((a.behavior === 'predator' || a.behavior === 'territorial' || a.provokedTimer > 0) &&
           Math.abs(a.x - player.x) <= radiusM && Math.abs(a.y - player.y) <= radiusM) return true;
     }
@@ -190,6 +183,7 @@ export class BotRunner {
     const { inventory, world, player, time } = sys;
     for (const [id, qty] of Object.entries(yields || {})) {
       if (qty <= 0 || !CATALOG[id]) continue;
+      this.brain.noteItemFound(id);
       this.telemetry.recordGathered(id, qty);
       if (!inventory.addItem(id, qty)) {
         world.addOrMergeNearbyLooseItem(player.x, player.y, { id, amount: qty }, time.totalGameHours, inventory.isStackable(id));
@@ -209,8 +203,7 @@ export class BotRunner {
 
     this._slowAccGameDt += gameDt;
     this._slowAccRealDt += realDt;
-    const shouldFlush = flushSlow || !this.turboMode || gameDt >= 15 || this._slowAccGameDt >= 15;
-    if (shouldFlush) {
+    if (flushSlow || !this.turboMode || gameDt >= 15 || this._slowAccGameDt >= 15) {
       const sGDt = this._slowAccGameDt, sRDt = this._slowAccRealDt;
       this._slowAccGameDt = 0;
       this._slowAccRealDt = 0;
@@ -304,7 +297,7 @@ export class BotRunner {
   }
 
   walkTowardStep(sys, tx, ty, baseRealDt, stopDist = 1.6) {
-    const { player, structures } = sys;
+    const { player, structures, entities } = sys;
     let dx = tx - player.x, dy = ty - player.y;
     const dist = Math.hypot(dx, dy);
     if (dist <= stopDist) return true;
@@ -315,25 +308,35 @@ export class BotRunner {
       const ang = Math.atan2(dy, dx) + (st.steerSign || 1) * 1.15;
       dx = Math.cos(ang); dy = Math.sin(ang);
     } else {
+      // Обход костра
       for (const s of (structures?.structures || [])) {
         if (!s.built || s.kind !== 'campfire' || !s.lit || s.fuelKg <= 0) continue;
         const fx = player.x - s.x, fy = player.y - s.y, fd = Math.hypot(fx, fy);
         if (fd < 1.55 && Math.hypot(tx - s.x, ty - s.y) > 1.2) {
-          const len = Math.max(0.01, fd);
-          const side = (fx * dy - fy * dx) >= 0 ? 1 : -1;
+          const len = Math.max(0.01, fd), side = (fx * dy - fy * dx) >= 0 ? 1 : -1;
           dx = (fx / len) * 1.4 - (fy / len) * side * 1.2;
           dy = (fy / len) * 1.4 + (fx / len) * side * 1.2;
           break;
         }
       }
+      // Обход опасных хищников вне боя
+      if (this.currentAction?.activity !== 'combat') {
+        for (const a of (entities?.animals || [])) {
+          if (a.behavior !== 'predator' && a.behavior !== 'territorial') continue;
+          const fx = player.x - a.x, fy = player.y - a.y, fd = Math.hypot(fx, fy);
+          if (fd > 0.1 && fd < 10.5) {
+            const len = Math.max(0.01, fd);
+            dx = (fx / len) * 1.6 + dx / Math.max(1, dist) * 0.6;
+            dy = (fy / len) * 1.6 + dy / Math.max(1, dist) * 0.6;
+            break;
+          }
+        }
+      }
     }
 
     player.facingRad = Math.atan2(dy, dx);
-    // В игре input.sprint === true означает зажатый Shift (ШАГ 6 км/ч), false — БЕГ 12 км/ч
     const canRun = player.canSprint() && player.wakefulness > 34;
-    const wantsRun = this.profile === 'novice'
-      ? (this.currentAction?.activity === 'combat' && canRun)
-      : (dist > stopDist + 1.5 && canRun);
+    const wantsRun = this.profile === 'novice' ? (this.currentAction?.activity === 'combat' && canRun) : (dist > stopDist + 1.5 && canRun);
 
     let stepRealDt = baseRealDt;
     if (this.turboMode && this.currentAction?.activity !== 'combat' && dist > stopDist + 0.9 && !this.hasNearbyHostile(sys, 16)) {
@@ -342,23 +345,22 @@ export class BotRunner {
     }
 
     const prevX = player.x, prevY = player.y;
-    const input = {
-      left: dx < -0.22, right: dx > 0.22,
-      up: dy < -0.22, down: dy > 0.22,
-      sprint: !wantsRun,
-    };
+    const input = { left: dx < -0.22, right: dx > 0.22, up: dy < -0.22, down: dy > 0.22, sprint: !wantsRun };
     const gameDt = stepRealDt * (CONFIG.GAME_TIME_SCALE || 12);
     this.tickWorld(sys, stepRealDt, gameDt, input, false);
-    this.telemetry.recordTime(this.currentAction?.activity || 'move', gameDt / 3600);
+    // Честный учёт времени: ходьба к кусту/руде — это 'move', а не 'gather'
+    const logAct = this.currentAction?.activity === 'combat' ? 'combat' : 'move';
+    this.telemetry.recordTime(logAct, gameDt / 3600);
 
-    if (st && Math.hypot(player.x - prevX, player.y - prevY) < 0.03) {
+    if (!this.actionState) return false;
+    if (st && Math.hypot(player.x - prevX, player.y - prevY) < 0.04) {
       st.stuckCount = (st.stuckCount || 0) + 1;
       if ((st.steerSteps || 0) <= 0) {
         st.steerSign = (st.stuckCount % 3 === 0) ? -(st.steerSign || 1) : (st.steerSign || 1);
         st.steerSteps = 4;
       }
     } else if (st) {
-      st.stuckCount = 0;
+      st.stuckCount = Math.max(0, (st.stuckCount || 0) - 1);
     }
 
     return Math.hypot(tx - player.x, ty - player.y) <= stopDist;
@@ -397,20 +399,24 @@ export class BotRunner {
     this._lastMilestoneCheckH = time.totalGameHours;
     if (unlockedChanged) {
       this._lastUnlockedSize = unlockedNow;
+      this.telemetry.syncResearchSnapshot(research, this.maxTier);
       for (let t = 1; t <= 6; t++) {
         if (isTierComplete(research, t) && !this.telemetry.recordedTiers.has(t)) {
-          this.telemetry.commitTierLog({ tier: t, time, world, structures, powerGrid, research, inventory });
+          this.telemetry.commitTierLog({
+            tier: t, time, world, structures, powerGrid, research, inventory,
+            requiredIds: [...getRequiredResearchSet(t, false)],
+          });
         }
       }
       if (this.goal === 'next_research' && unlockedNow > this.goalStartResearchCount) {
-        this.finishCheckpoint(sys, 'Изучена следующая технология!', 'research');
+        this.finishCheckpoint(sys, 'Изучена следующая обязательная технология!', 'research');
         return true;
       }
       const gTier = /^tier_(\d)$/.exec(this.goal);
       if (gTier) {
         const wantT = Number(gTier[1]);
         if (isUpToTierComplete(research, wantT)) {
-          this.finishCheckpoint(sys, `Тир ${wantT} полностью исследован! Можно осмотреть мир.`, 'tier');
+          this.finishCheckpoint(sys, `Тир ${wantT} (крит. путь) пройден! Необязательные техи пропущены.`, 'tier');
           return true;
         }
       }
@@ -445,8 +451,7 @@ export class BotRunner {
           this._zeroHist = this._zeroHist || [];
           this._zeroHist.push(aKey);
           if (this._zeroHist.length > 10) this._zeroHist.shift();
-          const repeats = this._zeroHist.filter(k => k === aKey).length;
-          if (repeats >= 3 && this._zeroHist.length >= 6) {
+          if (this._zeroHist.filter(k => k === aKey).length >= 3 && this._zeroHist.length >= 6) {
             this.telemetry.recordStall?.(`цикл: ${this.currentAction.reason || aKey}`);
             this._zeroHist = [];
             this.currentAction = { kind: 'wait_short', hours: 0.25, activity: 'idle', reason: `анти-цикл: ${this.currentAction.reason || aKey}` };
@@ -460,28 +465,31 @@ export class BotRunner {
     }
     const act = this.currentAction;
     if (!act || act.kind === 'done') {
-      this.finishCheckpoint(sys, 'Все доступные исследования цели выполнены!', 'done');
+      this.finishCheckpoint(sys, 'Критический путь цели полностью исследован!', 'done');
       return;
     }
 
     const doneAction = () => { this.currentAction = null; this.actionState = null; };
     const dtFast = 0.05;
 
-    if (act.kind === 'equip_gear') {
-      this.autoEquipGear(sys);
+    if (act.kind === 'equip_gear') { this.autoEquipGear(sys); doneAction(); return; }
+
+    if (act.kind === 'use_med') {
+      const o = inventory.slots[act.slotId], d = o && CATALOG[o.id];
+      if (o && d && (d.healHp || d.cureTox || d.cureAcid || d.cureRad) && inventory.removeFromSlot(act.slotId, 1)) player.applyMedicine(d);
       doneAction(); return;
     }
 
     if (act.kind === 'move' || act.kind === 'explore') {
-      if (!this.actionState.maxTicks) {
-        const d0 = Math.hypot(act.x - player.x, act.y - player.y);
-        this.actionState.maxTicks = Math.max(90, Math.min(480, Math.ceil(d0 * 3.5)));
-      }
+      if (!this.actionState.maxTicks) this.actionState.maxTicks = Math.max(80, Math.min(420, Math.ceil(Math.hypot(act.x - player.x, act.y - player.y) * 3.5)));
       this.actionState.ticks++;
       const arrived = this.walkTowardStep(sys, act.x, act.y, dtFast, act.stopDist ?? 1.2);
       if (!this.actionState) return;
       if (arrived || this.actionState.stuckCount >= 12 || this.actionState.ticks > this.actionState.maxTicks) {
-        if (act.itemId) this.telemetry.recordBottleneck(act.itemId, (this.actionState.ticks * dtFast * (CONFIG.GAME_TIME_SCALE || 12)) / 3600);
+        if (act.kind === 'explore' && act.itemId) {
+          this.brain.noteExploreDone(act.itemId, time.totalGameHours);
+          this.telemetry.recordBottleneck(act.itemId, (this.actionState.ticks * dtFast * (CONFIG.GAME_TIME_SCALE || 12)) / 3600);
+        }
         doneAction();
       }
       return;
@@ -494,35 +502,72 @@ export class BotRunner {
       this.telemetry.recordTime(act.activity || 'idle', step / 3600);
       if (!this.actionState) return;
       this.actionState.elapsedSec += step;
-      if (this.actionState.elapsedSec >= act.hours * 3600) doneAction();
+      const P = CONFIG.PLAYER, cMin = player.getEffectiveComfortRange().min;
+      const warmDone = act.goal === 'warm' && player.freezing < 3 && player.wetness < 18 && player.bodyTemp >= cMin + 1;
+      const healDone = act.goal === 'heal' && player.hp >= 78;
+      const danger = this.hasNearbyHostile(sys, 11) || player.hunger <= P.MAX_HUNGER * 0.18 || player.thirst <= P.MAX_THIRST * 0.18;
+      if (warmDone || healDone || danger || this.actionState.elapsedSec >= act.hours * 3600) doneAction();
       return;
     }
 
     if (act.kind === 'sleep') {
       const st = act.structId ? structures.findById(act.structId) : null;
-      if (st && Math.hypot(player.x - st.x, player.y - st.y) > 2.2) {
-        this.actionState.ticks++;
-        if (this.actionState.ticks <= 160 && this.actionState.stuckCount < 10) {
-          const arrived = this.walkTowardStep(sys, st.x, st.y, dtFast, 2.0);
-          if (!this.actionState || !arrived) return;
-        }
-      }
       if (!this.actionState.started) {
+        if (st && Math.hypot(player.x - st.x, player.y - st.y) > (st.radius || 1.1) + 1.4) {
+          this.actionState.ticks++;
+          if (this.actionState.ticks <= 180 && this.actionState.stuckCount < 10) {
+            const arrived = this.walkTowardStep(sys, st.x, st.y, dtFast, (st.radius || 1.1) + 1.2);
+            if (!this.actionState || !arrived) return;
+          }
+        }
         this.actionState.started = true;
         this.actionState.targetSec = act.hours * 3600;
-        if (st && STRUCTURE_DEFS[st.kind]?.isShelter) { player.isSleepingInTent = true; player.hidingShelterKind = st.kind; }
+        this.actionState.startHp = player.hp;
+        const nearShelter = st && STRUCTURE_DEFS[st.kind]?.isShelter && Math.hypot(player.x - st.x, player.y - st.y) <= (st.radius || 1.2) + 1.8;
+        if (nearShelter) { player.isSleepingInTent = true; player.hidingShelterKind = st.kind; }
         else player.isSleepingOnGround = true;
       }
       const rem = this.actionState.targetSec - this.actionState.elapsedSec;
-      const step = Math.min(rem, 360);
+      const step = Math.min(rem, 180);
       this.tickWorld(sys, 0.05, step, {}, true);
       this.telemetry.recordTime('sleep', step / 3600);
       if (!this.actionState) return;
       this.actionState.elapsedSec += step;
-      if (this.actionState.elapsedSec >= this.actionState.targetSec || player.wakefulness >= 99) {
+      const P = CONFIG.PLAYER;
+      const emergency =
+        player.hunger <= P.MAX_HUNGER * 0.14 ||
+        player.thirst <= P.MAX_THIRST * 0.14 ||
+        player.freezing >= 55 ||
+        player.overheating >= 55 ||
+        player.hp < (this.actionState.startHp ?? player.hp) - 1.5 ||
+        this.hasNearbyHostile(sys, 11);
+      if (emergency || this.actionState.elapsedSec >= this.actionState.targetSec || player.wakefulness >= 99) {
         player.isSleepingInTent = false; player.isSleepingOnGround = false; doneAction();
       }
       return;
+    }
+
+    if (act.kind === 'recover_death') {
+      const drop = world.lootDrops.find(d => d.id === act.dropId);
+      if (!drop) { doneAction(); return; }
+      if (!this.actionState.maxTicks) this.actionState.maxTicks = Math.max(120, Math.min(600, Math.ceil(Math.hypot(drop.x - player.x, drop.y - player.y) * 4.5)));
+      this.actionState.ticks++;
+      const arrived = this.walkTowardStep(sys, drop.x, drop.y, dtFast, 1.9);
+      if (!this.actionState) return;
+      if (!arrived) {
+        if (this.actionState.stuckCount >= 12 || this.actionState.ticks > this.actionState.maxTicks) { this.brain.markBad(drop.id, time.totalGameHours, 10); doneAction(); }
+        return;
+      }
+      const left = [];
+      for (const e of (drop.entries || [])) {
+        if (!e || e.amount <= 0) continue;
+        if (inventory.addItem(e.id, e.amount, e.durability ?? null, e)) this.telemetry.recordGathered(e.id, e.amount);
+        else left.push(e);
+      }
+      if (!left.length) world.removeLootDrop(drop.id);
+      else { drop.entries = left; this.brain.markBad(drop.id, time.totalGameHours, 6); }
+      this.autoEquipGear(sys);
+      doneAction(); return;
     }
 
     if (act.kind === 'eat') {
@@ -564,8 +609,10 @@ export class BotRunner {
       const pond = world.findNodeById(act.pondId)?.node;
       if (!pond) { doneAction(); return; }
       this.actionState.ticks++;
-      if (!this.walkTowardStep(sys, pond.x, pond.y, dtFast, pond.radius + 1.8)) {
-        if (this.actionState && (this.actionState.stuckCount >= 12 || this.actionState.ticks > 320)) doneAction();
+      const arrived = this.walkTowardStep(sys, pond.x, pond.y, dtFast, pond.radius + 2.0);
+      if (!this.actionState) return;
+      if (!arrived) {
+        if (this.actionState.stuckCount >= 12 || this.actionState.ticks > 300) { this.brain.markBad(pond.id, time.totalGameHours, 8); doneAction(); }
         return;
       }
       const missL = Math.max(0, (CONFIG.PLAYER.MAX_THIRST - player.thirst) / 1000);
@@ -581,8 +628,10 @@ export class BotRunner {
       const ch = structures.findById(act.chestId);
       if (!ch) { doneAction(); return; }
       this.actionState.ticks++;
-      if (!this.walkTowardStep(sys, ch.x, ch.y, dtFast, 1.8)) {
-        if (this.actionState && (this.actionState.stuckCount >= 12 || this.actionState.ticks > 280)) doneAction();
+      const arrived = this.walkTowardStep(sys, ch.x, ch.y, dtFast, 1.8);
+      if (!this.actionState) return;
+      if (!arrived) {
+        if (this.actionState.stuckCount >= 12 || this.actionState.ticks > 280) doneAction();
         return;
       }
       this.tickWorld(sys, 0.05, 20, {}, true);
@@ -593,15 +642,8 @@ export class BotRunner {
         if (amt <= 0.01) continue;
         for (let i = 0; i < 25; i++) {
           const k = `s_${i}`;
-          if (!ch.slots[k]) {
-            ch.slots[k] = { id, amount: Number(amt.toFixed(3)) };
-            inventory.consumeAmount(id, amt, true);
-            break;
-          } else if (ch.slots[k].id === id && inventory.isStackable(id)) {
-            ch.slots[k].amount = Number((ch.slots[k].amount + amt).toFixed(3));
-            inventory.consumeAmount(id, amt, true);
-            break;
-          }
+          if (!ch.slots[k]) { ch.slots[k] = { id, amount: Number(amt.toFixed(3)) }; inventory.consumeAmount(id, amt, true); break; }
+          else if (ch.slots[k].id === id && inventory.isStackable(id)) { ch.slots[k].amount = Number((ch.slots[k].amount + amt).toFixed(3)); inventory.consumeAmount(id, amt, true); break; }
         }
       }
       doneAction(); return;
@@ -611,16 +653,17 @@ export class BotRunner {
       const ch = structures.findById(act.chestId);
       if (!ch) { doneAction(); return; }
       this.actionState.ticks++;
-      if (!this.walkTowardStep(sys, ch.x, ch.y, dtFast, 1.8)) {
-        if (this.actionState && (this.actionState.stuckCount >= 12 || this.actionState.ticks > 280)) doneAction();
+      const arrived = this.walkTowardStep(sys, ch.x, ch.y, dtFast, 1.8);
+      if (!this.actionState) return;
+      if (!arrived) {
+        if (this.actionState.stuckCount >= 12 || this.actionState.ticks > 280) doneAction();
         return;
       }
       this.tickWorld(sys, 0.05, 20, {}, true);
       this.telemetry.recordTime('move', 20 / 3600);
       if (!this.actionState) return;
-      const ovP = inventory.getOverloadInfo();
-      const freeKg = Math.max(0, ovP.maxKg * 0.82 - ovP.totalKg);
-      const unitW = CATALOG[act.itemId]?.weight ?? 1;
+      const ovP = inventory.getOverloadInfo(), freeKg = Math.max(0, ovP.maxKg * 0.82 - ovP.totalKg);
+	  const unitW = CATALOG[act.itemId]?.weight ?? 1;
       let need = Math.min(act.amount, unitW > 0 ? (freeKg / unitW) : act.amount);
       if (CATALOG[act.itemId]?.unit === 'шт' || CATALOG[act.itemId]?.unit === 'м') need = Math.floor(need);
       for (const [k, o] of Object.entries(ch.slots || {})) {
@@ -640,12 +683,14 @@ export class BotRunner {
       const drop = world.lootDrops.find(d => d.id === act.dropId);
       if (!drop) { doneAction(); return; }
       this.actionState.ticks++;
-      if (!this.walkTowardStep(sys, drop.x, drop.y, dtFast, 1.8)) {
-        if (this.actionState && (this.actionState.stuckCount >= 12 || this.actionState.ticks > 260)) doneAction();
+      const arrived = this.walkTowardStep(sys, drop.x, drop.y, dtFast, 1.8);
+      if (!this.actionState) return;
+      if (!arrived) {
+        if (this.actionState.stuckCount >= 12 || this.actionState.ticks > 260) { this.brain.markBad(drop.id, time.totalGameHours, 8); doneAction(); }
         return;
       }
       for (const e of (drop.entries || [])) {
-        if (inventory.addItem(e.id, e.amount, e.durability ?? null, e)) this.telemetry.recordGathered(e.id, e.amount);
+        if (inventory.addItem(e.id, e.amount, e.durability ?? null, e)) { this.brain.noteItemFound(e.id); this.telemetry.recordGathered(e.id, e.amount); }
       }
       world.removeLootDrop(drop.id);
       doneAction(); return;
@@ -655,8 +700,10 @@ export class BotRunner {
       const c = entities.findCorpseById(act.corpseId);
       if (!c) { doneAction(); return; }
       this.actionState.ticks++;
-      if (!this.walkTowardStep(sys, c.x, c.y, dtFast, 1.9)) {
-        if (this.actionState && (this.actionState.stuckCount >= 12 || this.actionState.ticks > 260)) doneAction();
+      const arrived = this.walkTowardStep(sys, c.x, c.y, dtFast, 1.9);
+      if (!this.actionState) return;
+      if (!arrived) {
+        if (this.actionState.stuckCount >= 12 || this.actionState.ticks > 260) { this.brain.markBad(c.id, time.totalGameHours, 4); doneAction(); }
         return;
       }
       this.tickWorld(sys, 0.05, 300, {}, true);
@@ -670,15 +717,19 @@ export class BotRunner {
     if (act.kind === 'gather') {
       const node = world.findNodeById(act.nodeId)?.node;
       if (!node) { doneAction(); return; }
-      if (!this.actionState.maxTicks) {
-        const d0 = Math.hypot(node.x - player.x, node.y - player.y);
-        this.actionState.maxTicks = Math.max(120, Math.min(540, Math.ceil(d0 * 4)));
+      if (node.kind === 'bush' && !act.chop && (node.harvested || (node.isPlanted && node.stage === 'sprout'))) {
+        this.brain.markBad(node.id, time.totalGameHours, 4);
+        doneAction(); return;
       }
+      if (!this.actionState.maxTicks) this.actionState.maxTicks = Math.max(100, Math.min(480, Math.ceil(Math.hypot(node.x - player.x, node.y - player.y) * 4)));
       this.actionState.ticks++;
       const arrived = this.walkTowardStep(sys, node.x, node.y, dtFast, 2.0);
       if (!this.actionState) return;
       if (!arrived) {
-        if (this.actionState.stuckCount >= 12 || this.actionState.ticks > this.actionState.maxTicks) doneAction();
+        if (this.actionState.stuckCount >= 10 || this.actionState.ticks > this.actionState.maxTicks) {
+          this.brain.markBad(node.id, time.totalGameHours, 8);
+          doneAction();
+        }
         return;
       }
       if (node.kind === 'stick' || node.kind === 'stone' || node.kind === 'cactus') {
@@ -730,28 +781,58 @@ export class BotRunner {
           : entities.animals.find(x => x.id === act.entityId);
       if (!ent) { doneAction(); return; }
       this.actionState.ticks++;
-      if (this.actionState.ticks > 320 || this.actionState.stuckCount >= 12) { doneAction(); return; }
-      let bestW = null;
-      for (let i = 1; i <= inventory.getBeltSlotCount(); i++) {
-        const o = inventory.slots[`belt-${i}`], d = o && CATALOG[o.id];
-        if (d?.isWeapon && !d.isRanged && (!o.maxDurability || o.durability > 0) && (!bestW || d.damage > bestW.d.damage)) bestW = { idx: i - 1, d };
+      if (this.actionState.ticks > 320 || this.actionState.stuckCount >= 12) {
+        this.brain.markBad(ent.id, time.totalGameHours, 4);
+        doneAction(); return;
       }
-      if (bestW) player.activeHotbarIndex = bestW.idx;
+
+      let bowSlot = null, bestW = null;
+      for (let i = 1; i <= inventory.getBeltSlotCount(); i++) {
+        const sid = `belt-${i}`, o = inventory.slots[sid], d = o && CATALOG[o.id];
+        if (!d?.isWeapon || (o.maxDurability && o.durability <= 0)) continue;
+        if (d.id === 'bow' && inventory.getTotalAmount('arrow', true) >= 1) bowSlot = { idx: i - 1, sid, d };
+        else if (!d.isRanged && (!bestW || d.damage > bestW.d.damage)) bestW = { idx: i - 1, sid, d };
+      }
       const pad = act.entityType === 'hive' ? (ent.radius || 0.9) : 0;
-      const range = (bestW ? bestW.d.range : CONFIG.PLAYER.FIST_RANGE_M) + pad;
       const dPl = Math.hypot(ent.x - player.x, ent.y - player.y);
+
+      if (bowSlot && dPl > 3.2 && dPl <= 16 + pad) {
+        player.activeHotbarIndex = bowSlot.idx;
+        player.facingRad = Math.atan2(ent.y - player.y, ent.x - player.x);
+        const gameDt = dtFast * (CONFIG.GAME_TIME_SCALE || 12);
+        this.tickWorld(sys, dtFast, gameDt, {}, false);
+        this.telemetry.recordTime('combat', gameDt / 3600);
+        if (!this.actionState) return;
+        if (player.attackCooldown <= 0 && inventory.consumeAmount('arrow', 1, true)) {
+          player.attackCooldown = 0.62;
+          player.inCombatTimer = 8;
+          inventory.damageSlotTool(bowSlot.sid, 1);
+          const dx = (ent.x - player.x) / Math.max(0.01, dPl), dy = (ent.y - player.y) / Math.max(0.01, dPl);
+          entities.projectiles.push({
+            id: `bpr_${Date.now()}_${Math.random()}`, x: player.x, y: player.y,
+            vx: dx * 20, vy: dy * 20, life: (dPl + 1.5) / 20,
+            damage: bowSlot.d.damage || 22, damageType: 'physical', armorPen: 0,
+          });
+        }
+        return;
+      }
+
+      if (bestW) player.activeHotbarIndex = bestW.idx;
+      const range = (bestW ? bestW.d.range : CONFIG.PLAYER.FIST_RANGE_M) + pad;
       if (dPl > range - 0.15) {
         this.walkTowardStep(sys, ent.x, ent.y, dtFast, range - 0.15);
         return;
       }
       player.facingRad = Math.atan2(ent.y - player.y, ent.x - player.x);
-      this.tickWorld(sys, dtFast, dtFast * (CONFIG.GAME_TIME_SCALE || 12), {}, false);
-      this.telemetry.recordTime('combat', (dtFast * (CONFIG.GAME_TIME_SCALE || 12)) / 3600);
+      const gameDt = dtFast * (CONFIG.GAME_TIME_SCALE || 12);
+      this.tickWorld(sys, dtFast, gameDt, {}, false);
+      this.telemetry.recordTime('combat', gameDt / 3600);
       if (!this.actionState) return;
       if (player.attackCooldown <= 0) {
         player.attackCooldown = 0.45;
+        player.inCombatTimer = 8;
         const dmg = bestW ? bestW.d.damage : CONFIG.PLAYER.FIST_DAMAGE;
-        if (bestW) inventory.damageSlotTool(`belt-${bestW.idx + 1}`, 1);
+        if (bestW) inventory.damageSlotTool(bestW.sid, 1);
         const onKill = (kEnt, dropped) => {
           sys.gameStats.killsCount += 1;
           this.telemetry.recordKill(kEnt.name || kEnt.typeKey || 'Улей');
@@ -767,14 +848,20 @@ export class BotRunner {
     if (act.kind === 'craft') {
       const rec = REGISTRY.get('recipes', act.recipeId);
       if (!rec) { doneAction(); return; }
+      if (rec.station === 'processor') {
+        const pSt = this.brain.findStruct(structures, 'super_processor', true) || this.brain.findStruct(structures, 'processor_station', true);
+        if (!pSt?.powered) { doneAction(); return; }
+      } else if (rec.station === 'molecular') {
+        const mSt = this.brain.findStruct(structures, 'molecular_assembler', true);
+        if (!mSt?.powered) { doneAction(); return; }
+      }
       if (!this.actionState.started) {
         this.actionState.started = true;
         const procMode = act.station === 'molecular' ? 'molecular' : Boolean(act.station === 'processor');
         const plan = planCraft(rec, act.count, inventory, research, Boolean(act.workbenchMode), procMode);
         if (!plan.ok) { doneAction(); return; }
         this.actionState.plan = plan;
-        const spdMult = Math.max(1, act.speedMult || 1);
-        this.actionState.targetSec = Math.max(20, Math.round((plan.totalMinutes * 60) / spdMult));
+        this.actionState.targetSec = Math.max(20, Math.round((plan.totalMinutes * 60) / Math.max(1, act.speedMult || 1)));
       }
       const rem = this.actionState.targetSec - this.actionState.elapsedSec;
       const step = Math.min(rem, 300);
@@ -789,6 +876,7 @@ export class BotRunner {
           if (!inventory.consumeIngredients(scaled)) break;
           for (const [k, v] of Object.entries(scaled)) this.telemetry.recordSpent(k, v);
           sys.gameStats.craftedCount += s.count;
+          this.brain.noteItemFound(s.recipe.output);
           this.telemetry.recordCrafted(s.recipe.output, s.recipe.amount * s.count);
           inventory.addItem(s.recipe.output, s.recipe.amount * s.count, null, { autoEquip: true });
         }
@@ -806,8 +894,10 @@ export class BotRunner {
       const st = structures.findById(act.structId);
       if (!st || st.built) { doneAction(); return; }
       this.actionState.ticks++;
-      if (!this.walkTowardStep(sys, st.x, st.y, dtFast, st.radius + 1.8)) {
-        if (this.actionState && (this.actionState.stuckCount >= 12 || this.actionState.ticks > 280)) doneAction();
+      const arrived = this.walkTowardStep(sys, st.x, st.y, dtFast, st.radius + 1.8);
+      if (!this.actionState) return;
+      if (!arrived) {
+        if (this.actionState.stuckCount >= 12 || this.actionState.ticks > 280) doneAction();
         return;
       }
       const plan = structures.getNextChunkPlan(st, inventory);
@@ -831,6 +921,35 @@ export class BotRunner {
         this.telemetry.recordSpent('cable', d.delivered);
         this.tickWorld(sys, 0.05, d.delivered * 120, {}, true);
         this.telemetry.recordTime('build', (d.delivered * 120) / 3600);
+      }
+      doneAction(); return;
+    }
+
+    if (act.kind === 'set_cooling') {
+      const st = structures.findById(act.structId);
+      if (st) st.coolingLevel = act.mode;
+      doneAction(); return;
+    }
+
+    if (act.kind === 'refill_cooling_coolant') {
+      const st = structures.findById(act.structId);
+      if (st) {
+        const take = Number(Math.min(40 - (st.coolantKg || 0), inventory.getTotalAmount('coolant', true), 4.0).toFixed(2));
+        if (take >= 0.1 && inventory.consumeAmount('coolant', take, true)) {
+          st.coolantKg = Number(((st.coolantKg || 0) + take).toFixed(2));
+          st.coolingLevel = 'cryo';
+          this.telemetry.recordSpent('coolant', take);
+        }
+      }
+      doneAction(); return;
+    }
+
+    if (act.kind === 'collect_oil') {
+      const st = structures.findById(act.structId);
+      if (st && (st.oilLiters || 0) >= 0.1) {
+        const take = Number(st.oilLiters.toFixed(2));
+        st.oilLiters = 0;
+        this.grantYieldsBot(sys, { crude_oil: take });
       }
       doneAction(); return;
     }
@@ -860,8 +979,10 @@ export class BotRunner {
       const st = structures.findById(act.structId);
       if (!st) { doneAction(); return; }
       this.actionState.ticks++;
-      if (!this.walkTowardStep(sys, st.x, st.y, dtFast, 1.8)) {
-        if (this.actionState && (this.actionState.stuckCount >= 12 || this.actionState.ticks > 260)) doneAction();
+      const arrived = this.walkTowardStep(sys, st.x, st.y, dtFast, 1.8);
+      if (!this.actionState) return;
+      if (!arrived) {
+        if (this.actionState.stuckCount >= 12 || this.actionState.ticks > 260) doneAction();
         return;
       }
       const take = Math.min(3.0, inventory.getTotalAmount(act.fuelId, true));
@@ -880,8 +1001,10 @@ export class BotRunner {
       const furn = structures.findById(act.structId);
       if (!furn) { doneAction(); return; }
       this.actionState.ticks++;
-      if (!this.walkTowardStep(sys, furn.x, furn.y, dtFast, 1.8)) {
-        if (this.actionState && (this.actionState.stuckCount >= 12 || this.actionState.ticks > 260)) doneAction();
+      const arrived = this.walkTowardStep(sys, furn.x, furn.y, dtFast, 1.8);
+      if (!this.actionState) return;
+      if (!arrived) {
+        if (this.actionState.stuckCount >= 12 || this.actionState.ticks > 260) doneAction();
         return;
       }
       const coalTake = Math.min(3.0, inventory.getTotalAmount('coal', true));
@@ -904,6 +1027,7 @@ export class BotRunner {
       for (let i = 0; i < 2; i++) {
         const o = furn.slots[`out_${i}`];
         if (o && o.amount > 0.01) {
+          this.brain.noteItemFound(o.id);
           this.telemetry.recordSmelted(o.id, o.amount);
           this.telemetry.recordGathered(o.id, o.amount);
           inventory.addItem(o.id, o.amount); delete furn.slots[`out_${i}`];
@@ -917,7 +1041,7 @@ export class BotRunner {
       if (st) {
         for (let i = 0; i < 2; i++) {
           const o = st.slots[`out_${i}`];
-          if (o && o.amount > 0.01) { this.telemetry.recordGathered(o.id, o.amount); inventory.addItem(o.id, o.amount); delete st.slots[`out_${i}`]; }
+          if (o && o.amount > 0.01) { this.brain.noteItemFound(o.id); this.telemetry.recordGathered(o.id, o.amount); inventory.addItem(o.id, o.amount); delete st.slots[`out_${i}`]; }
         }
       }
       doneAction(); return;
@@ -976,12 +1100,19 @@ export class BotRunner {
       const st = structures.findById(act.structId), node = research.getNode(act.bpId);
       if (!st || !node || research.isUnlocked(node.id)) { doneAction(); return; }
       this.actionState.ticks++;
-      if (!this.walkTowardStep(sys, st.x, st.y, dtFast, 2.0)) {
-        if (this.actionState && (this.actionState.stuckCount >= 12 || this.actionState.ticks > 260)) doneAction();
+      const arrived = this.walkTowardStep(sys, st.x, st.y, dtFast, 2.0);
+      if (!this.actionState) return;
+      if (!arrived) {
+        if (this.actionState.stuckCount >= 12 || this.actionState.ticks > 260) doneAction();
         return;
       }
       const isPc = st.kind === 'research_computer';
       if (!isPc) {
+        const bS = world.getBiomeSampleAt(st.x, st.y, time.hourOfDay);
+        const ambT = time.getAmbientTemp(bS.tempOffset, bS.isExtreme);
+        const envFx = structures.getEnvironmentEffectsAt(st.x, st.y, ambT, time.windAngleRad);
+        if (Math.max(time.getSkyLightLevel(), envFx.lightBonus || 0) < CONFIG.DARKNESS_THRESHOLD) { doneAction(); return; }
+
         const prog = research.getProgress(node.id);
         if (!prog.paid) {
           if (!inventory.consumeIngredients(node.cost)) { doneAction(); return; }
@@ -1029,22 +1160,15 @@ export class BotRunner {
     try {
       const raw = localStorage.getItem('ps_bot_compare_v1');
       const all = raw ? JSON.parse(raw) : {};
-      all[this.profile] = {
-        savedAt: new Date().toISOString(),
-        profile: this.profile,
-        summary: this.telemetry.getSnapshotSummary(),
-        tierLogs: this.telemetry.tierLogs,
-      };
+      all[this.profile] = { savedAt: new Date().toISOString(), profile: this.profile, summary: this.telemetry.getSnapshotSummary(), tierLogs: this.telemetry.tierLogs };
       localStorage.setItem('ps_bot_compare_v1', JSON.stringify(all));
       return true;
     } catch (_e) { return false; }
   }
 
   getCompareData() {
-    try {
-      const raw = localStorage.getItem('ps_bot_compare_v1');
-      return raw ? JSON.parse(raw) : {};
-    } catch (_e) { return {}; }
+    try { const raw = localStorage.getItem('ps_bot_compare_v1'); return raw ? JSON.parse(raw) : {}; }
+    catch (_e) { return {}; }
   }
 
   clearCompareData() {
@@ -1054,7 +1178,6 @@ export class BotRunner {
   runFrame(sys, realDt, budgetMs = 42) {
     if (!this.running) return;
     const t0 = performance.now();
-
     if (this.turboMode) {
       let guard = 0;
       while (this.running && (performance.now() - t0) < budgetMs && guard < 2500) {
@@ -1069,7 +1192,6 @@ export class BotRunner {
         if (this.checkResearchAndTierMilestones(sys)) break;
       }
     }
-
     const elapsedReal = Math.max(0.001, (performance.now() - t0) / 1000, realDt || 0);
     this._speedAccReal += elapsedReal;
     if (this._speedAccReal >= 0.4) {

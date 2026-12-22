@@ -168,7 +168,7 @@ export class BotUI {
       </div>
       <div class="subtext">Скорость в режиме «Вживую»:</div>
       <div class="st-btn-row" id="bot-live-spds"></div>
-      <div class="subtext" style="margin-top:6px">Запустить бота до чекпоинта (после остановки можно свободно осмотреть мир и карту M):</div>
+      <div class="subtext" style="margin-top:6px">Бот идёт по крит. пути (только нужные исследования). Запустить до чекпоинта:</div>
       <div class="st-btn-row" id="bot-goals"></div>
       <div class="st-btn-row" style="margin-top:8px">
         <button id="bot-stop-btn" class="btn-danger" ${r.running ? '' : 'disabled'}>⏹ Пауза / Стоп</button>
@@ -271,6 +271,7 @@ export class BotUI {
           <span class="subtext">Тир занял: ${t.elapsedDays} сут (всего: ${t.totalDaysSinceStart} сут)</span>
         </div>
         <div class="subtext">Чанков: <b>${t.chunksExplored}</b> • Биомов: <b>${t.biomesDiscovered}</b> • Структур: <b>${t.structuresNow}</b> • Кабелей: <b>${t.cablesBuilt}</b> • Пик EU: <b>+${t.powerPeakGenEu}/-${t.powerPeakDemandEu}</b> • Нехватка EU: <b>${fmtDurHours(t.powerShortageHours)}</b> • Пик Гц: <b>${t.peakHz}</b></div>
+        ${t.skippedOptional?.length ? `<div class="subtext" style="color:#fcd34d"><b>Пропущено необязательных (Т${t.tier}):</b> ${t.skippedOptional.length} шт (${t.skippedOptional.slice(0, 10).map(x => x.name).join(', ')}${t.skippedOptional.length > 10 ? '…' : ''})</div>` : ''}
         ${renderTimeBar(t.timeBreakdown)}
         <div><b>Построено:</b> ${fmtMap(t.built, k => REGISTRY.get('structures', k)?.name || k)}</div>
         <div><b>Дебаффы:</b> ${debTxt} • <b>Перегрузов:</b> ${t.overloadEvents} • <b>Смертей:</b> ${t.deaths.length}</div>
@@ -285,6 +286,7 @@ export class BotUI {
   }
 
   renderExport(body) {
+    this.runner.telemetry.syncResearchSnapshot?.(this.h.getContext?.()?.research, this.runner.maxTier);
     const cmpMd = buildCompareMarkdown(this.runner.getCompareData?.());
     const md = (cmpMd ? `${cmpMd}\n` : '') + this.runner.telemetry.exportMarkdown();
     const card = document.createElement('div'); card.className = 'st-card';
