@@ -102,16 +102,22 @@ export class BotUI {
     this.hudBtn.textContent = this.runner.running ? '🤖 БОТ: ИДЁТ (F8)' : '🤖 Бот (F8)';
   }
 
-  updateTurboBanner(sys) {
-    this.syncHudBadge();
+  updateTurboBanner(sys, force = false) {
     if (!sys || !this.runner.isTurboActive()) {
-      this.turboBanner.classList.add('hidden');
+      if (!this.turboBanner.classList.contains('hidden')) {
+        this.turboBanner.classList.add('hidden');
+        this.syncHudBadge();
+      }
       return;
     }
-    this.turboBanner.classList.remove('hidden');
+    const now = performance.now();
+    const wasHidden = this.turboBanner.classList.contains('hidden');
+    if (!force && !wasHidden && this._lastBannerTs && (now - this._lastBannerTs) < 180) return;
+    this._lastBannerTs = now;
+    if (wasHidden) { this.turboBanner.classList.remove('hidden'); this.syncHudBadge(); }
     const pLbl = this.runner.profile === 'novice' ? '🐣 Новичок' : '⚡ Оптим.';
     const goalLbl = { next_research: '+1 исслед.', tier_1: 'Тир 1', tier_2: 'Тир 2', tier_3: 'Тир 3', tier_4: 'Тир 4', tier_5: 'Тир 5', tier_6: 'Тир 6', days_10: '+10 сут', days_30: '+30 сут' }[this.runner.goal] || this.runner.goal;
-    this.turboBanner.querySelector('#bt-meta').textContent = `${pLbl} • День ${sys.time.day} • ${sys.time.getFormattedClock()} • Изучено: ${sys.research.unlocked.size}/${REGISTRY.list('research').length} • Цель: ${goalLbl}`;
+    this.turboBanner.querySelector('#bt-meta').textContent = `${pLbl} • День ${sys.time.day} • ${sys.time.getFormattedClock()} • Изучено: ${sys.research.unlocked.size}/${REGISTRY.list('research').length} • Чанков: ${sys.world.chunks.size} • Цель: ${goalLbl}`;
     this.turboBanner.querySelector('#bt-stat').textContent = this.runner.statusLine || '...';
     this.turboBanner.querySelector('#bt-spd').textContent = `Скорость: ${this.runner.simHoursPerRealSec} игровых ч/с • Смертей: ${this.runner.telemetry.totalBucket.deaths.length}`;
   }
@@ -272,7 +278,8 @@ export class BotUI {
           <thead><tr><th>Ресурс</th><th>Добыто</th><th>Потрачено</th><th>Порча</th><th>Остаток</th><th>Ботлнек</th><th>Статус</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
-        <div class="subtext" style="color:#f1f5f9"><b>Выводы по балансу:</b><br>${t.conclusions.map(c => `• ${c}`).join('<br>')}</div>`;
+        <div class="subtext" style="color:#f1f5f9"><b>Выводы по балансу:</b><br>${t.conclusions.map(c => `• ${c}`).join('<br>')}</div>
+        ${(() => { const audHtml = t.audit ? [t.audit.grindFlags?.length && `<b>Гринд:</b> ${t.audit.grindFlags.slice(0, 4).map(a => `${a.label} (×${a.count})`).join(', ')}`, t.audit.unusedStructures?.length && `<b>Не строилось:</b> ${t.audit.unusedStructures.slice(0, 8).join(', ')}`].filter(Boolean).join('<br>') : ''; return audHtml ? `<div class="subtext" style="color:#cbd5e1">${audHtml}</div>` : ''; })()}`;
       body.appendChild(card);
     }
   }

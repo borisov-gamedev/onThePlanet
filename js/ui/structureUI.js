@@ -1258,8 +1258,9 @@ export class StructureUI {
   }
 
   renderProcessorStation(body, st, ctx) {
-    const inv = ctx.player.inventory;
-    body.innerHTML = `${this.renderGridStatsHtml(st)}<div class="subtext" style="text-align:center">Высокотехнологичное производство (25 EU/с). ${st.powered ? '<b class="req-ok">EU ✓</b>' : '<b class="req-miss">Нужно 25 EU/с!</b>'}</div>`;
+    const inv = ctx.player.inventory, isSuper = st.kind === 'super_processor';
+    const euNeed = isSuper ? 60 : 25, spdMult = isSuper ? 3 : 1;
+    body.innerHTML = `${this.renderGridStatsHtml(st)}<div class="subtext" style="text-align:center">${isSuper ? 'Сверхпереработчик (×3 скорости, 60 EU/с)' : 'Высокотехнологичное производство (25 EU/с)'}. ${st.powered ? '<b class="req-ok">EU ✓</b>' : `<b class="req-miss">Нужно ${euNeed} EU/с!</b>`}</div>`;
     const act = document.createElement('div'); act.className = 'sq-action-grid';
     act.appendChild(makeSquareBtn({ iconKey: 'cable', label: 'Кабель', onClick: () => { this.closeStructure(); this.h.onStartCableMode(st.id); } }));
     body.appendChild(act);
@@ -1272,20 +1273,135 @@ export class StructureUI {
       const tile = document.createElement('div'); tile.className = `craft-tile ${ok ? 'available' : 'unavailable'}`;
       tile.innerHTML = `<div class="craft-tile-title">${out.name}</div><div class="craft-tile-ico">${getIcon(out.iconKey)}</div>`;
       tile.onclick = () => {
+        const rawMin = plan.ok ? plan.totalMinutes : r.gameMinutes;
+        const estMin = Number(Math.max(1, rawMin / spdMult).toFixed(1));
         const chainHtml = plan.ok && plan.hasIntermediates
           ? `<div class="craft-chain-note"><b>Очередь:</b> ${plan.steps.map((s, idx) => `${idx + 1}. ${CATALOG[s.recipe.output]?.name || s.recipe.output} ×${s.count}`).join(' → ')}</div>`
           : '';
         this.openTileDetailModal({
           iconKey: out.iconKey, title: out.name, desc: out.desc || '', reqs: r.ingredients,
-          timeText: `Время: ${plan.ok ? plan.totalMinutes : r.gameMinutes} мин`,
-          extraHtml: `${st.powered ? '' : '<span class="req-miss">Нет 25 EU/с!</span>'}${chainHtml}`,
+          timeText: `Время: ${estMin} мин${isSuper ? ' (×3 ⚡)' : ''}`,
+          extraHtml: `${st.powered ? '' : `<span class="req-miss">Нет ${euNeed} EU/с!</span>`}${chainHtml}`,
           primaryLabel: this.creativeInstantCraft ? 'Создать (Творч.)' : (st.powered ? 'Произвести' : 'Нет EU'), primaryDisabled: !ok,
-          onPrimary: () => this.h.onProcessorCraft?.(r.id),
+          onPrimary: () => this.h.onProcessorCraft?.(r.id, spdMult),
         }, inv);
       };
       grid.appendChild(tile);
     }
     body.appendChild(grid);
+  }
+
+  renderMolecularAssembler(body, st, ctx) {
+    const inv = ctx.player.inventory;
+    body.innerHTML = `${this.renderGridStatsHtml(st)}<div class="subtext" style="text-align:center">Молекулярная 3D-печать ИИ (80 EU/с). ${st.powered ? '<b class="req-ok">EU ✓</b>' : '<b class="req-miss">Нужно 80 EU/с!</b>'}</div>`;
+    const act = document.createElement('div'); act.className = 'sq-action-grid';
+    act.appendChild(makeSquareBtn({ iconKey: 'cable', label: 'Кабель', onClick: () => { this.closeStructure(); this.h.onStartCableMode(st.id); } }));
+    body.appendChild(act);
+    const recs = REGISTRY.list('recipes').filter(r => r.station === 'molecular' && CATALOG[r.output] && (this.creativeInstantCraft || ctx.research.isUnlocked(r.blueprintId)));
+    const grid = document.createElement('div'); grid.className = 'tile-grid';
+    for (const r of recs) {
+      const out = CATALOG[r.output];
+      const plan = planCraft(r, 1, inv, ctx.research, true, 'molecular');
+      const ok = this.creativeInstantCraft || (st.powered && plan.ok);
+      const tile = document.createElement('div'); tile.className = `craft-tile ${ok ? 'available' : 'unavailable'}`;
+      tile.innerHTML = `<div class="craft-tile-title">${out.name}</div><div class="craft-tile-ico">${getIcon(out.iconKey)}</div>`;
+      tile.onclick = () => this.openTileDetailModal({
+        iconKey: out.iconKey, title: out.name, desc: out.desc || '', reqs: r.ingredients,
+        timeText: `Время печати: ${plan.ok ? plan.totalMinutes : r.gameMinutes} мин`,
+        extraHtml: st.powered ? '' : '<span class="req-miss">Нет 80 EU/с!</span>',
+        primaryLabel: this.creativeInstantCraft ? 'Напечатать (Творч.)' : (st.powered ? 'Напечатать' : 'Нет EU'), primaryDisabled: !ok,
+        onPrimary: () => this.h.onMolecularCraft?.(r.id),
+      }, inv);
+      grid.appendChild(tile);
+    }
+    body.appendChild(grid);
+  }
+
+  renderOxygenStation(body, st, ctx) {
+    const inv = ctx.player.inventory;
+    const fl = inv.findFlaskSlots(true).filter(f => f.item.waterType === 'clean' && (f.item.waterLiters || 0) > 0.05);
+    const needRefill = inv.findAllOxygenTanks().filter(t => (t.item.o2Pct ?? 0) < 99.5);
+    body.innerHTML = `${this.renderGridStatsHtml(st)}<div class="st-card" style="text-align:center"><div>Чистая вода: <b class="req-ok">${(st.waterLiters || 0).toFixed(1)} / 40 л</b> • ${st.powered ? '<b class="req-ok">18 EU ✓</b>' : '<b class="req-miss">Нет 18 EU/с</b>'}</div><div class="subtext">0.5 л чистой воды → заправка баллона O₂ до 100% (нужно заправить: ${needRefill.length} шт)</div></div>`;
+    const g = document.createElement('div'); g.className = 'sq-action-grid';
+    g.appendChild(makeSquareBtn({ iconKey: 'act_power_on', label: st.enabled !== false ? 'Выкл' : 'Вкл', active: st.enabled !== false, onClick: () => { st.enabled = st.enabled === false; this.refreshIfOpen(ctx); } }));
+    g.appendChild(makeSquareBtn({ iconKey: 'act_water_in', label: '+Чист. вода', disabled: !fl.length || (st.waterLiters || 0) >= 39.9, onClick: () => this.h.onRefillO2StationWater?.(st.id) }));
+    g.appendChild(makeSquareBtn({ iconKey: 'oxygen_tank', label: 'Заправить O₂', disabled: !st.powered || (st.waterLiters || 0) < 0.5 || !needRefill.length, onClick: () => this.h.onRefillOxygenTank?.(st.id) }));
+    g.appendChild(makeSquareBtn({ iconKey: 'cable', label: 'Кабель', onClick: () => { this.closeStructure(); this.h.onStartCableMode(st.id); } }));
+    body.appendChild(g);
+  }
+
+  renderCryoPod(body, st, ctx) {
+    const inv = ctx.player.inventory;
+    const ready = Boolean(st.powered && (st.coolantKg || 0) > 0.01 && (st.bioExoticStock || 0) > 0.01);
+    body.innerHTML = `${this.renderGridStatsHtml(st)}<div class="st-card" style="text-align:center"><div>Хладагент: <b>${(st.coolantKg || 0).toFixed(2)} / 15 кг</b> • Экзот. биоматериал: <b>${(st.bioExoticStock || 0).toFixed(2)} / 12 шт</b></div><div class="subtext">20 EU/с • Расход: 0.015 кг хладагента/сут и 1 экзот. биоматериал/30 сут.</div></div>`;
+    const g = document.createElement('div'); g.className = 'sq-action-grid';
+    g.appendChild(makeSquareBtn({ iconKey: 'coolant', label: '+Хладагент', disabled: inv.getTotalAmount('coolant', true) < 0.1 || (st.coolantKg || 0) >= 14.9, onClick: () => this.h.onLoadCryoCoolant?.(st.id) }));
+    g.appendChild(makeSquareBtn({ iconKey: 'bio_exotic', label: '+Экзот. био', disabled: inv.getTotalAmount('bio_exotic', true) < 1 || (st.bioExoticStock || 0) >= 12, onClick: () => this.h.onLoadCryoBio?.(st.id) }));
+    g.appendChild(makeSquareBtn({ iconKey: 'cable', label: 'Кабель', onClick: () => { this.closeStructure(); this.h.onStartCableMode(st.id); } }));
+    body.appendChild(g);
+
+    const card = document.createElement('div'); card.className = 'st-card';
+    card.innerHTML = `<div class="craft-qty-head"><span>Длительность криостазиса:</span><b id="cryo-d-lbl">30 сут</b></div><input type="range" id="cryo-d-sl" min="1" max="360" step="1" value="30"/><div class="st-btn-row" id="cryo-presets"></div><div class="item-modal-actions"><button class="btn-confirm" id="cryo-go-btn" ${ready ? '' : 'disabled'}>Погрузиться в криостазис</button></div>`;
+    const sl = card.querySelector('#cryo-d-sl'), lbl = card.querySelector('#cryo-d-lbl');
+    sl.oninput = () => { lbl.textContent = `${sl.value} сут`; };
+    for (const d of [7, 30, 90, 180, 360]) {
+      const b = document.createElement('button'); b.textContent = `${d} д`;
+      b.onclick = () => { sl.value = String(d); lbl.textContent = `${d} сут`; };
+      card.querySelector('#cryo-presets').appendChild(b);
+    }
+    card.querySelector('#cryo-go-btn').onclick = () => { const days = Math.max(1, Number(sl.value) || 30); this.closeStructure(); this.h.onStartCryoStasis?.(st.id, days); };
+    body.appendChild(card);
+  }
+
+  renderMagmaGenerator(body, st, ctx) {
+    const haveM = Math.floor(ctx.player.inventory.getTotalAmount('magma_crystal', true));
+    body.innerHTML = `${this.renderGridStatsHtml(st)}<div class="st-card" style="text-align:center"><div>${st.running ? '<b class="req-ok">Работает (+650 EU/с)</b>' : '<b style="color:#fbbf24">Остановлен</b>'}</div><div class="subtext">Запас: <b>${(st.magmaHoursLeft || 0).toFixed(1)} ч</b> (1 магма-кристалл = 24 ч) • Есть: ${haveM} шт</div></div>`;
+    const g = document.createElement('div'); g.className = 'sq-action-grid';
+    g.appendChild(makeSquareBtn({ iconKey: 'act_power_on', label: st.enabled !== false ? 'Выкл' : 'Вкл', active: st.enabled !== false, onClick: () => { st.enabled = st.enabled === false; this.refreshIfOpen(ctx); } }));
+    g.appendChild(makeSquareBtn({ iconKey: 'magma_crystal', label: '+Кристалл', disabled: haveM < 1, onClick: () => this.h.onLoadMagmaFuel?.(st.id) }));
+    g.appendChild(makeSquareBtn({ iconKey: 'cable', label: 'Кабель', onClick: () => { this.closeStructure(); this.h.onStartCableMode(st.id); } }));
+    body.appendChild(g);
+  }
+
+  renderCargoDronePad(body, st, ctx) {
+    const others = ctx.structures.structures.filter(s => s.built && s.kind === 'cargo_drone_pad' && s.id !== st.id);
+    const flightTxt = st.cargoInFlight ? `<b class="req-ok">Дрон в пути (~${Math.max(1, Math.round((st.cargoFlightTimerSec || 0) / 60))} мин)</b>` : (st.targetPadId ? 'Ожидает груз для отправки' : 'Режим приёмника');
+    body.innerHTML = `${this.renderGridStatsHtml(st)}<div class="st-card" style="text-align:center"><div>${flightTxt}</div><div class="subtext">25 EU/с • 5×5 (400 кг) • Поддерживает конвейеры</div><label class="subtext">Целевая площадка: <select id="cdp-tgt" class="st-select"><option value="">— Приёмник —</option>${others.map(o => `<option value="${o.id}" ${st.targetPadId === o.id ? 'selected' : ''}>${o.biomeName} (${Math.round(o.x)}, ${Math.round(o.y)})</option>`).join('')}</select></label></div>`;
+    body.querySelector('#cdp-tgt').onchange = (e) => this.h.onSetCargoTarget?.(st.id, e.target.value || null);
+    const g = document.createElement('div'); g.className = 'sq-action-grid';
+    g.appendChild(makeSquareBtn({ iconKey: 'act_power_on', label: st.enabled !== false ? 'Выкл' : 'Вкл', active: st.enabled !== false, onClick: () => { st.enabled = st.enabled === false; this.refreshIfOpen(ctx); } }));
+    g.appendChild(makeSquareBtn({ iconKey: 's_chest', label: 'Склад', onClick: () => { this.closeStructure(); this.h.onOpenChestInventory(st); } }));
+    g.appendChild(makeSquareBtn({ iconKey: 'cable', label: 'Кабель', onClick: () => { this.closeStructure(); this.h.onStartCableMode(st.id); } }));
+    body.appendChild(g);
+  }
+
+  renderStormShield(body, st, ctx) {
+    const on = Boolean(st.powered && st.enabled !== false);
+    body.innerHTML = `${this.renderGridStatsHtml(st)}<div class="st-card" style="text-align:center"><div>Статус: ${on ? '<b class="req-ok">Щит активен (R = 28 м, 45 EU/с)</b>' : '<b style="color:#fbbf24">Неактивен</b>'}</div><div class="subtext">100% защита базы и посевов от ветра, ливней, кислотных дождей и экстремальных бурь.</div></div>`;
+    const g = document.createElement('div'); g.className = 'sq-action-grid';
+    g.appendChild(makeSquareBtn({ iconKey: 'act_power_on', label: st.enabled !== false ? 'Выкл' : 'Вкл', active: st.enabled !== false, onClick: () => { st.enabled = st.enabled === false; this.refreshIfOpen(ctx); } }));
+    g.appendChild(makeSquareBtn({ iconKey: 'cable', label: 'Кабель', onClick: () => { this.closeStructure(); this.h.onStartCableMode(st.id); } }));
+    body.appendChild(g);
+  }
+
+  renderDomeModuleBody(dome, mod, ctx) {
+    const body = $('struct-modal-body');
+    $('struct-modal-title').textContent = `${mod.label || mod.kind} (${dome.name})`;
+    body.innerHTML = '';
+    const isAc = mod.kind === 'air_conditioner';
+    const maxF = mod.kind === 'heat_generator' ? 25 : 15;
+    const card = document.createElement('div'); card.className = 'st-card';
+    card.innerHTML = isAc
+      ? `<div>Режим: <b>${mod.mode === 'cool' ? 'Охлаждение' : mod.mode === 'heat' ? 'Обогрев' : 'Авто'}</b> • Хладагент: <b>${(mod.coolantKg || 0).toFixed(2)} / 10 кг</b></div><div class="subtext">${mod.activeNow ? `<span class="req-ok">Активен (${mod.demandEu || 0} EU/с)</span>` : (mod.enabled === false ? 'Выключен' : 'Ожидание')}</div><label class="subtext">Целевая температура: <b id="dm-t-lbl">${mod.targetTemp ?? 21}°C</b><input type="range" id="dm-t-sl" min="16" max="28" value="${mod.targetTemp ?? 21}" style="width:100%"/></label><div class="st-btn-row"><button data-m="auto">Авто</button><button data-m="cool">Охлажд.</button><button data-m="heat">Обогрев</button></div>`
+      : `<div>Топливо (${CATALOG[mod.fuelType]?.name || 'дрова'}): <b>${(mod.fuelKg || 0).toFixed(2)} / ${maxF} кг</b> • Расход EU: <b>0 EU/с</b></div><div class="subtext">${mod.lit ? '<span style="color:#fb923c">Работает</span>' : 'Потушен'}</div><label class="subtext">Цель обогрева: <b id="dm-t-lbl">${mod.targetTemp ?? 21}°C</b><input type="range" id="dm-t-sl" min="16" max="28" value="${mod.targetTemp ?? 21}" style="width:100%"/></label>`;
+    body.appendChild(card);
+    card.querySelector('#dm-t-sl').oninput = (e) => { card.querySelector('#dm-t-lbl').textContent = `${e.target.value}°C`; this.h.onDomeModuleAction?.(dome.id, mod.id, 'temp', Number(e.target.value)); };
+    if (isAc) card.querySelectorAll('[data-m]').forEach(b => { b.onclick = () => this.h.onDomeModuleAction?.(dome.id, mod.id, 'mode', b.dataset.m); });
+    const g = document.createElement('div'); g.className = 'sq-action-grid';
+    g.appendChild(makeSquareBtn({ iconKey: isAc ? 'act_power_on' : (mod.lit ? 'act_fire_off' : 'act_fire_on'), label: isAc ? (mod.enabled === false ? 'Вкл' : 'Выкл') : (mod.lit ? 'Потушить' : 'Разжечь'), active: isAc ? mod.enabled !== false : Boolean(mod.lit), onClick: () => this.h.onDomeModuleAction?.(dome.id, mod.id, 'toggle') }));
+    g.appendChild(makeSquareBtn({ iconKey: isAc ? 'coolant' : 'coal', label: isAc ? '+Хладагент' : '+Топливо', onClick: () => this.h.onDomeModuleAction?.(dome.id, mod.id, isAc ? 'add_coolant' : 'add_fuel') }));
+    g.appendChild(makeSquareBtn({ iconKey: 'dismantle_wrench', label: 'Снять (~80%)', danger: true, onClick: () => this.h.onDomeModuleAction?.(dome.id, mod.id, 'remove') }));
+    body.appendChild(g);
   }
 
   renderCrystalGenerator(body, st, ctx) {

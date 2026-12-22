@@ -235,6 +235,10 @@ export class GameTime {
       }
     }
 
+    return this.advanceHeadless(gameDt);
+  }
+
+  advanceHeadless(gameDt) {
     this.totalGameSeconds += gameDt;
     if (this.day !== this.lastAnomalyDay) {
       this.lastAnomalyDay = this.day;

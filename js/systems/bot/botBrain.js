@@ -22,7 +22,18 @@ const BASE_LAYOUT = {
   server_rack:       { x: 5.8,   y: 6.6 },
   dome:              { x: -11.0, y: 0.0, radius: 3.4 },
   fridge:            { x: -11.0, y: -1.1 },
+  freezer:           { x: -11.0, y: 1.2 },
+  metal_cistern:     { x: -7.5,  y: -2.2 },
   auto_drill:        { x: 10.4,  y: -0.6 },
+  water_purifier:    { x: -7.6,  y: 3.8 },
+  oil_refinery:      { x: 11.5,  y: 4.5 },
+  processor_station: { x: 8.4,   y: 7.2 },
+  oxygen_station:    { x: -8.2,  y: -5.4 },
+  decon_station:     { x: -2.6,  y: 7.2 },
+  crystal_chamber:   { x: 11.4,  y: 8.4 },
+  crystal_generator: { x: 9.8,   y: 1.8 },
+  ai_core:           { x: 4.2,   y: 9.8 },
+  molecular_assembler:{ x: 8.0,  y: 10.8 },
 };
 
 const OPTIMAL_ORDER = [
@@ -191,6 +202,7 @@ export class BotBrain {
   }
 
   findNearestNode(world, x, y, pred, maxDist = 140) {
+    if (world.findNearestNodeSpiral) return world.findNearestNodeSpiral(x, y, pred, maxDist);
     let best = null, bestD = maxDist;
     for (const ch of world.chunks.values()) {
       for (const n of (ch.nodes || [])) {
@@ -411,20 +423,33 @@ export class BotBrain {
     const vk = `craft:${itemId}`;
     if (depth > 8 || vis.has(vk)) return null;
     const { inventory, research, structures } = sys;
-    const rec = REGISTRY.list('recipes').find(r => r.output === itemId && (!r.blueprintId || research.isUnlocked(r.blueprintId)) && r.station !== 'processor' && r.station !== 'molecular');
+    const rec = REGISTRY.list('recipes').find(r => r.output === itemId && (!r.blueprintId || research.isUnlocked(r.blueprintId)));
     if (!rec) return null;
+    const isProc = rec.station === 'processor', isMol = rec.station === 'molecular';
+    if (isProc && !research.isUnlocked('bp_computer_processor')) return null;
+    if (isMol && !research.isUnlocked('bp_ai_assembler')) return null;
     vis.add(vk);
     try {
-      const needWb = rec.station === 'workbench';
-      if (needWb) {
+      if (rec.station === 'workbench') {
         const wbAct = this.ensureStructure(sys, 'workbench', depth + 1, vis);
         if (wbAct) return wbAct;
+      } else if (isProc) {
+        const pSt = this.findStruct(structures, 'super_processor', true) || this.findStruct(structures, 'processor_station', true);
+        if (!pSt) { const pAct = this.ensureStructure(sys, 'processor_station', depth + 1, vis); if (pAct) return pAct; return null; }
+        const cAct = this.ensurePowerConnection(sys, pSt); if (cAct) return cAct;
+      } else if (isMol) {
+        const mSt = this.findStruct(structures, 'molecular_assembler', true);
+        if (!mSt) { const mAct = this.ensureStructure(sys, 'molecular_assembler', depth + 1, vis); if (mAct) return mAct; return null; }
+        const cAct = this.ensurePowerConnection(sys, mSt); if (cAct) return cAct;
       }
       const batches = Math.max(1, Math.ceil(qty / Math.max(0.01, rec.amount || 1)));
       const wbBuilt = Boolean(this.findStruct(structures, 'workbench', true));
-      const plan = planCraft(rec, batches, inventory, research, wbBuilt, false);
-      if (plan.ok) return { kind: 'craft', recipeId: rec.id, count: batches, workbenchMode: wbBuilt, activity: 'craft', reason: `крафт: ${CATALOG[itemId]?.name || itemId}` };
-
+      const procMode = isMol ? 'molecular' : isProc;
+      const plan = planCraft(rec, batches, inventory, research, Boolean(wbBuilt || isProc || isMol), procMode);
+      if (plan.ok) {
+        const spd = (isProc && this.findStruct(structures, 'super_processor', true)) ? 3 : 1;
+        return { kind: 'craft', recipeId: rec.id, count: batches, workbenchMode: Boolean(wbBuilt || isProc || isMol), station: rec.station, speedMult: spd, activity: 'craft', reason: `крафт: ${CATALOG[itemId]?.name || itemId}` };
+      }
       for (const [ingId, perB] of Object.entries(rec.ingredients || {})) {
         const need = Number((perB * batches).toFixed(3));
         const have = inventory.getTotalAmount(ingId, true);
@@ -474,11 +499,35 @@ export class BotBrain {
         return { kind: 'smelt', structId: furn.id, oreId, missAmt, activity: 'craft', reason: `плавка ${CATALOG[itemId]?.name}` };
       }
 
-      // 3. Крафтовые предметы (верёвка, волокно, булыжник, кабель, процессоры...)
-      const hasRecipe = REGISTRY.list('recipes').some(r => r.output === itemId && (!r.blueprintId || research.isUnlocked(r.blueprintId)) && r.station !== 'processor' && r.station !== 'molecular');
+      // 3. Крафтовые предметы (верстак, переработчик, сборщик)
+      const hasRecipe = REGISTRY.list('recipes').some(r => r.output === itemId && (!r.blueprintId || research.isUnlocked(r.blueprintId)));
       if (hasRecipe) {
         const cAct = this.ensureCraft(sys, itemId, missAmt, depth + 1, vis);
         if (cAct) return cAct;
+      }
+
+      if (itemId === 'coolant' || itemId === 'magma_crystal') {
+        const tAct = this.ensureTool(sys, 'ore', depth + 1, vis); if (tAct) return tAct;
+        const vn = this.findNearestNode(world, player.x, player.y, n => n.kind === 'vein' && (n.primaryResource === itemId || (n.yields?.[itemId] || 0) > 0.2), 260);
+        if (vn) return { kind: 'gather', nodeId: vn.id, minutes: 25, activity: 'gather', itemId, reason: `добыча ${CATALOG[itemId]?.name}` };
+        return { kind: 'explore', ...this.pickExplorePoint(player, itemId === 'coolant' ? 'north' : 'south'), activity: 'move', itemId, reason: `поиск ${CATALOG[itemId]?.name}` };
+      }
+      if (['healroot', 'cotton', 'potato', 'rice', 'corn'].includes(itemId)) {
+        const wc = this.findNearestNode(world, player.x, player.y, n => n.kind === 'bush' && !n.harvested && n.sub === itemId, 180);
+        if (wc) return { kind: 'gather', nodeId: wc.id, minutes: 4, activity: 'gather', itemId, reason: `сбор ${CATALOG[itemId]?.name}` };
+      }
+      if (itemId === 'cactus_flesh') {
+        const cc = this.findNearestNode(world, player.x, player.y, n => n.kind === 'cactus', 220);
+        if (cc) return { kind: 'gather', nodeId: cc.id, minutes: 0, activity: 'gather', itemId, reason: 'сбор кактуса' };
+        return { kind: 'explore', ...this.pickExplorePoint(player, 'south'), activity: 'move', itemId, reason: 'поиск кактусов' };
+      }
+      if (itemId === 'bio_common' || itemId === 'bio_rare' || itemId === 'bio_exotic') {
+        if (!Object.values(inventory.slots).some(o => o && CATALOG[o.id]?.isLiquidBioContainer)) {
+          const capAct = this.ensureItem(sys, 'liquid_capsule', 1, 'капсула для биоматериала', depth + 1, vis);
+          if (capAct) return capAct;
+        }
+        const hv = (entities.hives || []).find(h => h.bioItemId === itemId && Math.hypot(h.x - player.x, h.y - player.y) < 220);
+        if (hv) return { kind: 'hunt', entityType: 'hive', entityId: hv.id, activity: 'combat', itemId, reason: `добыча ${CATALOG[itemId]?.name} из улья` };
       }
 
       // 4. Добыча с земли / кустов / деревьев / жил / валунов
@@ -609,7 +658,7 @@ export class BotBrain {
     if (research.isUnlocked('bp_struct_barrel') && !this.findStruct(structures, 'wooden_barrel', true)) return this.ensureStructure(sys, 'wooden_barrel');
     if (research.isUnlocked('bp_struct_large_chest') && !this.findStruct(structures, 'large_chest', true)) return this.ensureStructure(sys, 'large_chest');
 
-    // 4. Энергетика и ПК-кластер при открытых чертежах
+    // 4. Энергетика, ПК-кластер и станции Т3-Т6 при открытых чертежах
     if (research.isUnlocked('bp_struct_solar') && !this.findStruct(structures, 'solar_panel', true)) return this.ensureStructure(sys, 'solar_panel');
     if (research.isUnlocked('bp_struct_battery') && !this.findStruct(structures, 'battery', true)) return this.ensureStructure(sys, 'battery');
     if (research.isUnlocked('bp_struct_coal_gen') && !this.findStruct(structures, 'coal_generator', true)) return this.ensureStructure(sys, 'coal_generator');
@@ -617,6 +666,8 @@ export class BotBrain {
     if (research.isUnlocked('bp_computer_core') && !this.findStruct(structures, 'research_computer', true)) return this.ensureStructure(sys, 'research_computer');
     if (research.isUnlocked('bp_server_cooling') && !this.findStruct(structures, 'server_rack', true)) return this.ensureStructure(sys, 'server_rack');
     if (research.isUnlocked('bp_dome_base') && !this.findStruct(structures, 'dome', true)) return this.ensureStructure(sys, 'dome');
+    if (research.isUnlocked('bp_computer_processor') && !this.findStruct(structures, 'processor_station', true)) return this.ensureStructure(sys, 'processor_station');
+    if (research.isUnlocked('bp_crystal_power') && !this.findStruct(structures, 'crystal_generator', true)) return this.ensureStructure(sys, 'crystal_generator');
 
     // 5. Подключить ключевые энергоструктуры кабелями
     const solar = this.findStruct(structures, 'solar_panel', true);
@@ -624,10 +675,13 @@ export class BotBrain {
     const gen = this.findStruct(structures, 'coal_generator', true);
     const pc = this.findStruct(structures, 'research_computer', true);
     const srv = this.findStruct(structures, 'server_rack', true);
-    if (solar && bat) { const c = this.ensurePowerConnection(sys, solar); if (c) return c; }
-    if (gen && bat) { const c = this.ensurePowerConnection(sys, gen); if (c) return c; }
-    if (pc && bat) { const c = this.ensurePowerConnection(sys, pc); if (c) return c; }
-    if (srv && bat) { const c = this.ensurePowerConnection(sys, srv); if (c) return c; }
+    const procSt = this.findStruct(structures, 'processor_station', true);
+    const crysGen = this.findStruct(structures, 'crystal_generator', true);
+    if (bat) {
+      for (const nodeSt of [solar, gen, pc, srv, procSt, crysGen]) {
+        if (nodeSt) { const c = this.ensurePowerConnection(sys, nodeSt); if (c) return c; }
+      }
+    }
 
     // 6. Апгрейд инструментов / рюкзака
     const pickAct = this.ensureTool(sys, 'stone');
@@ -656,8 +710,21 @@ export class BotBrain {
       const cl = sys.powerGrid.getComputeClusterFor(pc, structures, sys.world, time);
       const minHz = target.minHz || 1;
       if (!pc.cpuCount || cl.effectiveHz < minHz) {
-        const wantCpu = (minHz >= 20 && research.isUnlocked('bp_item_cpu_t2')) ? 'cpu_t2' : 'cpu_t1';
-        if (inventory.getTotalAmount(wantCpu, true) >= 1) return { kind: 'install_cpu', structId: pc.id, cpuId: wantCpu, activity: 'build', reason: `установка ${CPU_SPECS[wantCpu]?.label}` };
+        const hotNode = cl.nodes.find(n => n.metrics.overheated)?.st;
+        if (hotNode) {
+          if (!hotNode.hasWaterCooling && research.isUnlocked('bp_server_cooling')) {
+            return { kind: 'install_cooling', structId: hotNode.id, mode: 'water', activity: 'build', reason: 'водяное охлаждение кластера' };
+          }
+          if (!hotNode.hasCryoCooling && research.isUnlocked('bp_cryo_survival')) {
+            return { kind: 'install_cooling', structId: hotNode.id, mode: 'cryo', activity: 'build', reason: 'крио-охлаждение кластера' };
+          }
+        }
+        const cpuTiers = ['cpu_t5', 'cpu_t4', 'cpu_t3', 'cpu_t2', 'cpu_t1'];
+        const cpuBp = { cpu_t1: 'bp_item_cpu_t1', cpu_t2: 'bp_item_cpu_t2', cpu_t3: 'bp_item_cpu_t3', cpu_t4: 'bp_item_cpu_t4', cpu_t5: 'bp_item_cpu_t5' };
+        const bestCpu = cpuTiers.find(id => research.isUnlocked(cpuBp[id]) && (id === 'cpu_t1' || id === 'cpu_t2' || Boolean(procSt))) || 'cpu_t1';
+        const targetNode = (srv && (!srv.cpuType || srv.cpuType === bestCpu)) ? srv : (!pc.cpuType || pc.cpuType === bestCpu ? pc : (srv || pc));
+        const wantCpu = targetNode.cpuCount > 0 && targetNode.cpuType ? targetNode.cpuType : bestCpu;
+        if (inventory.getTotalAmount(wantCpu, true) >= 1) return { kind: 'install_cpu', structId: targetNode.id, cpuId: wantCpu, activity: 'build', reason: `установка ${CPU_SPECS[wantCpu]?.label}` };
         return this.ensureCraft(sys, wantCpu, 1) || this.ensureItem(sys, wantCpu, 1, 'для кластера ПК');
       }
       if (gen && gen.fuelKg < 1.0 && inventory.getTotalAmount('coal', true) >= 0.5) {

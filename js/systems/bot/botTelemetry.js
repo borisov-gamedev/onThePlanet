@@ -435,12 +435,7 @@ export class BotTelemetry {
     addDeb('anoxia', Boolean(player.inAnoxicZone));
     addDeb('hoseBreak', Boolean(player.o2HoseDamaged));
 
-    let maxDem = 0, maxGen = 0, shortage = false;
-    if (powerGrid?.cables) {
-      for (const c of powerGrid.cables) {
-        if (!c.built) continue;
-      }
-    }
+    let maxDem = 0, maxGen = 0, shortage = false; // cleaned
     if (currentHz > 0) {
       for (const b of this.scopes()) b.peakHz = Math.max(b.peakHz || 0, currentHz);
     }
@@ -544,6 +539,7 @@ export class BotTelemetry {
       surpluses: resInfo.surpluses,
       conclusions,
       balanceAdvice,
+      audit,
     };
     this.tierLogs.push(tierEntry);
     this.tierBucket = createEmptyBucket(nowH, time.day);

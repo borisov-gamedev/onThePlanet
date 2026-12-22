@@ -716,7 +716,7 @@ export class EntityManager {
   }
 
   update(realDt, player, ambientTemp, onFloatText, onLog, onKillLoot = null, currentGameHours = 0, ctx = {}) {
-    const { world = null, structures = null, gameDt = 0 } = ctx;
+    const { world = null, structures = null, gameDt = 0, activeRadiusM = 0 } = ctx;
     if (currentGameHours > 0 && this.corpses.length) this.corpses = this.corpses.filter(c => (currentGameHours - c.createdHour) < 4);
 
     const timeScale = CONFIG.GAME_TIME_SCALE || 12;
@@ -817,6 +817,10 @@ export class EntityManager {
     const animStepDt = simDt / animSubSteps;
 
     for (const a of this.animals) {
+      if (activeRadiusM > 0 && (Math.abs(a.x - player.x) > activeRadiusM || Math.abs(a.y - player.y) > activeRadiusM) && !a.provokedTimer && !a.lowHpFleeing) {
+        if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + mobRegenPerSec * scaledDt);
+        continue;
+      }
       const herd = a.herdId ? herdStats.get(a.herdId) : null;
       for (let s = 0; s < animSubSteps; s++) {
         a.attackTimer = Math.max(0, a.attackTimer - animStepDt);
@@ -983,6 +987,10 @@ export class EntityManager {
       const m = this.monsters[i];
       const def = REGISTRY.get('monsters', m.typeKey);
       if (!def) continue;
+      if (activeRadiusM > 0 && (Math.abs(m.x - player.x) > activeRadiusM || Math.abs(m.y - player.y) > activeRadiusM) && !m.provokedTimer && !m.retreating && !m.lowHpFleeing) {
+        if (m.hp < m.maxHp) m.hp = Math.min(m.maxHp, m.hp + mobRegenPerSec * scaledDt);
+        continue;
+      }
       m.attackTimer = Math.max(0, m.attackTimer - simDt);
       m.provokedTimer = Math.max(0, m.provokedTimer - simDt);
       m.slowTimer = Math.max(0, (m.slowTimer || 0) - simDt);

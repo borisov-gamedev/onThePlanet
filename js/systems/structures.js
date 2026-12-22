@@ -734,13 +734,13 @@ export class StructureManager {
           s.waterLiters = Math.min(CONFIG.WATER.DOME_TANK_MAX_L, s.waterLiters + rainRate * ((s.radius * s.radius) / 9.0) * 1.2 * gameHours);
         }
         if (s.powered && s.hasVentilation && s.ventOn && (s.filterIntegrity || 0) > 0) {
-          const smp = world?.getBiomeSampleAt ? world.getBiomeSampleAt(s.x, s.y, hourOfDay) : { dustLevel: 0, toxLevel: 0, acidLevel: 0 };
+          const smp = world?.getBiomeSampleFast ? world.getBiomeSampleFast(s.x, s.y, hourOfDay, s) : (world?.getBiomeSampleAt ? world.getBiomeSampleAt(s.x, s.y, hourOfDay) : { dustLevel: 0, toxLevel: 0, acidLevel: 0 });
           const hazardLoad = (smp.dustLevel || 0) * 0.45 + (smp.toxLevel || 0) * 0.40 + (smp.acidLevel || 0) * 0.50;
           const drainPerHr = hazardLoad > 0.05 ? Math.max(0.4, hazardLoad) : 0.08;
           s.filterIntegrity = Math.max(0, Number(((s.filterIntegrity || 0) - drainPerHr * gameHours).toFixed(2)));
         }
         if (s.wallModules?.length) {
-          const smpM = world?.getBiomeSampleAt ? world.getBiomeSampleAt(s.x, s.y, hourOfDay) : { tempOffset: 0, isExtreme: false };
+          const smpM = world?.getBiomeSampleFast ? world.getBiomeSampleFast(s.x, s.y, hourOfDay, s) : (world?.getBiomeSampleAt ? world.getBiomeSampleAt(s.x, s.y, hourOfDay) : { tempOffset: 0, isExtreme: false });
           const ambM = time ? time.getAmbientTemp(smpM.tempOffset || 0, smpM.isExtreme) : (18 + (smpM.tempOffset || 0));
           const areaScale = (s.radius * s.radius) / Math.pow(CONFIG.DOME?.BASE_AREA_RADIUS_M || 3.0, 2);
           const insul = s.kind === 'composite_dome' ? 0.25 : 1.0;
@@ -772,7 +772,7 @@ export class StructureManager {
           else if (s.bioExoticStock <= 0.001) { s.cryoActive = false; s.cryoStopReason = 'Закончился экзотический биоматериал!'; }
         }
       } else if (s.kind === 'survival_pod') {
-        const smp = world?.getBiomeSampleAt ? world.getBiomeSampleAt(s.x, s.y, hourOfDay) : { tempOffset: 0, dustLevel: 0, toxLevel: 0, acidLevel: 0 };
+        const smp = world?.getBiomeSampleFast ? world.getBiomeSampleFast(s.x, s.y, hourOfDay, s) : (world?.getBiomeSampleAt ? world.getBiomeSampleAt(s.x, s.y, hourOfDay) : { tempOffset: 0, dustLevel: 0, toxLevel: 0, acidLevel: 0 });
         const ext = Math.abs(smp.tempOffset || 0) >= 15, dirty = (smp.dustLevel || 0) > 0 || (smp.toxLevel || 0) > 0 || (smp.acidLevel || 0) > 0;
         if (s.powered) s.podEnergyEu = Math.min(3000, (s.podEnergyEu || 0) + 180 * gameHours);
         else if (s.podEnergyEu > 0) s.podEnergyEu = Math.max(0, Number((s.podEnergyEu - (ext ? 90 : 35) * gameHours).toFixed(1)));
@@ -809,7 +809,7 @@ export class StructureManager {
       }
 
       if (STRUCTURE_DEFS[s.kind]?.storageSlots) {
-        const smp = world?.getBiomeSampleAt ? world.getBiomeSampleAt(s.x, s.y, hourOfDay) : { tempOffset: 0, isExtreme: false, toxLevel: 0, acidLevel: 0, radLevel: 0 };
+        const smp = world?.getBiomeSampleFast ? world.getBiomeSampleFast(s.x, s.y, hourOfDay, s) : (world?.getBiomeSampleAt ? world.getBiomeSampleAt(s.x, s.y, hourOfDay) : { tempOffset: 0, isExtreme: false, toxLevel: 0, acidLevel: 0, radLevel: 0 });
         const dome = this.getDomeContaining(s.x, s.y);
         const realTemp = dome && dome.powered && dome.climateOn
           ? (dome.targetTemp ?? 21)
@@ -829,7 +829,7 @@ export class StructureManager {
   getLocalTempAtStructure(st, world = null, time = null) {
     const dome = this.getDomeContaining(st.x, st.y);
     if (dome && dome.powered && dome.climateOn) return dome.targetTemp ?? 21;
-    const smp = world?.getBiomeSampleAt ? world.getBiomeSampleAt(st.x, st.y, time?.hourOfDay ?? 12) : { tempOffset: 0, isExtreme: false };
+    const smp = world?.getBiomeSampleFast ? world.getBiomeSampleFast(st.x, st.y, time?.hourOfDay ?? 12, st) : (world?.getBiomeSampleAt ? world.getBiomeSampleAt(st.x, st.y, time?.hourOfDay ?? 12) : { tempOffset: 0, isExtreme: false });
     return time ? time.getAmbientTemp(smp.tempOffset || 0, smp.isExtreme) : (18 + (smp.tempOffset || 0));
   }
 

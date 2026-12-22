@@ -1253,7 +1253,30 @@ const botUI = new BotUI(botRunner, {
     botUI.toggle(false);
   },
 });
+let botTurboTimer = null;
+function stopBotTurboPump() {
+  if (botTurboTimer !== null) { clearTimeout(botTurboTimer); botTurboTimer = null; }
+}
+function ensureBotTurboPump() {
+  if (botTurboTimer !== null || !botRunner.isTurboActive()) return;
+  const pump = () => {
+    botTurboTimer = null;
+    if (!gameSessionActive || menuUI.isOpen || debuffPauseActive || !botRunner.isTurboActive()) {
+      botUI.updateTurboBanner(null, true);
+      return;
+    }
+    const sys = getAllSystems();
+    botRunner.runFrame(sys, 0, 44);
+    botUI.updateTurboBanner(sys);
+    if (botRunner.isTurboActive()) botTurboTimer = setTimeout(pump, 0);
+    else botUI.updateTurboBanner(null, true);
+  };
+  botTurboTimer = setTimeout(pump, 0);
+}
+
 botRunner.onCheckpoint = ({ kind, reason, sys }) => {
+  stopBotTurboPump();
+  botUI.updateTurboBanner(null, true);
   renderer.camX = null; renderer.camY = null;
   world.revealFogAround(player.x, player.y, CONFIG.FOG_REVEAL_RADIUS_M || 22, true);
   world.syncTentMarkers(structures);
@@ -2676,12 +2699,14 @@ function loop(ts) {
 
   if (botRunner.running) {
     const sys = getAllSystems();
-    botRunner.runFrame(sys, realDt);
-    botUI.updateTurboBanner(sys);
     if (botRunner.isTurboActive()) {
+      ensureBotTurboPump();
       requestAnimationFrame(loop);
       return;
     }
+    stopBotTurboPump();
+    botRunner.runFrame(sys, realDt);
+    botUI.updateTurboBanner(sys);
     if (botRunner.isLiveActive()) {
       renderer.render({
         player, world, entities, structures, powerGrid, logistics, lightLevel: currentLightLevel, skyLightLevel: time.getSkyLightLevel(), ambientTemp: getAmbientAtPlayer(),

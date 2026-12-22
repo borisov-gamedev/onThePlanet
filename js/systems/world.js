@@ -462,14 +462,33 @@ export class World {
       dustLevel = lerpH(hz.dustRange); toxLevel = lerpH(hz.toxRange); acidLevel = lerpH(hz.acidRange); radLevel = lerpH(hz.radRange);
       acidRain = Boolean(hz.acidRain && w > 0.35);
     }
+    const baseTempOffset = tempOffset;
     if (biome.tempDayExtra) tempOffset += biome.tempDayExtra * Math.max(0, Math.sin(((hourOfDay - 6) / 24) * Math.PI * 2));
     if (biome.tempSwing) tempOffset += Math.sin(((hourOfDay - 9) / 24) * Math.PI * 2) * (biome.tempSwing * 0.5);
     return {
-      biomeId: biome.id, biome, depth: Number(depth.toFixed(2)), sizePower, tempOffset: Number(tempOffset.toFixed(1)),
+      biomeId: biome.id, biome, depth: Number(depth.toFixed(2)), sizePower, baseTempOffset, tempOffset: Number(tempOffset.toFixed(1)),
       humidity: biome.humidity ?? 0.5, windMult: biome.windMult ?? 1.0,
       isExtreme: Boolean(biome.isExtreme || f.isBarrier || tempOffset <= -35 || tempOffset >= 35),
       dustLevel, toxLevel, acidLevel, radLevel, acidRain, isBarrier: f.isBarrier, seaDepthM: f.seaDepthM, magmaCoreFrac: f.magmaCoreFrac,
     };
+  }
+
+  getBiomeSampleFast(x, y, hourOfDay = 12, cacheOwner = null) {
+    if (!cacheOwner || typeof cacheOwner !== 'object') return this.getBiomeSampleAt(x, y, hourOfDay);
+    if (!this._bioCacheMap) this._bioCacheMap = new WeakMap();
+    const seed = CONFIG.WORLD_SEED || 1337;
+    let c = this._bioCacheMap.get(cacheOwner);
+    if (!c || c.seed !== seed || Math.abs(c.x - x) > 0.05 || Math.abs(c.y - y) > 0.05) {
+      c = { seed, x, y, sample: this.getBiomeSampleAt(x, y, hourOfDay) };
+      this._bioCacheMap.set(cacheOwner, c);
+      return c.sample;
+    }
+    const base = c.sample, biome = base.biome;
+    if (!biome?.tempDayExtra && !biome?.tempSwing) return base;
+    let t = base.baseTempOffset ?? base.tempOffset;
+    if (biome.tempDayExtra) t += biome.tempDayExtra * Math.max(0, Math.sin(((hourOfDay - 6) / 24) * Math.PI * 2));
+    if (biome.tempSwing) t += Math.sin(((hourOfDay - 9) / 24) * Math.PI * 2) * (biome.tempSwing * 0.5);
+    return { ...base, tempOffset: Number(t.toFixed(1)) };
   }
 
   getBiomeAtWorldPos(x, y) { return this.getBiomeSampleAt(x, y).biome; }
@@ -793,7 +812,7 @@ export class World {
     const allWater = [...this.ponds, ...this.seaPonds.values()];
     for (const p of allWater) {
       if (p.waterQuality === 'lava') continue;
-      const sample = this.getBiomeSampleAt(p.x, p.y, time?.hourOfDay ?? 12);
+      const sample = this.getBiomeSampleFast(p.x, p.y, time?.hourOfDay ?? 12, p);
       const localT = time ? time.getAmbientTemp(sample.tempOffset, sample.isExtreme) : baseAmbientTemp;
       const effFreeze = p.waterQuality === 'salty' ? freezeT - 3 : freezeT;
       if (localT < effFreeze) {
@@ -1054,7 +1073,7 @@ export class World {
     for (let i = this.plantedBushes.length - 1; i >= 0; i--) {
       const b = this.plantedBushes[i], sp = REGISTRY.get('bushSpecies', b.speciesKey) || REGISTRY.get('crops', b.speciesKey) || b.species;
       if (!sp) continue; b.species = sp;
-      const sample = this.getBiomeSampleAt(b.x, b.y, hourOfDay), bAmb = time ? time.getAmbientTemp(sample.tempOffset, sample.isExtreme) : ambientTemp;
+      const sample = this.getBiomeSampleFast(b.x, b.y, hourOfDay, b), bAmb = time ? time.getAmbientTemp(sample.tempOffset, sample.isExtreme) : ambientTemp;
       const fx = structures ? structures.getEnvironmentEffectsAt(b.x, b.y, bAmb, windAngle) : { tempBonus: 0, lightBonus: 0, overrideTemp: null, protectedFromStorm: false };
       const localTemp = (fx.overrideTemp ?? bAmb) + fx.tempBonus, localLight = Math.max(skyLight, fx.lightBonus || 0);
       if ((time ? time.isStormActive(sample.isExtreme) : false) && !fx.inDome && !fx.protectedFromStorm) {
@@ -1096,6 +1115,35 @@ export class World {
     }
     for (const p of this.plantedBushes) if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) out.push(p);
     return out;
+  }
+
+  findNearestNodeSpiral(x, y, pred, maxDist = 140) {
+    const cs = CONFIG.CHUNK_SIZE_M || 24;
+    const cx0 = Math.floor(x / cs), cy0 = Math.floor(y / cs);
+    const maxR = Math.ceil(maxDist / cs);
+    let best = null, bestD = maxDist;
+
+    const scanChunk = (cx, cy) => {
+      const ch = this.chunks.get(this.chunkKey(cx, cy));
+      if (!ch || !ch.nodes?.length) return;
+      for (let i = 0; i < ch.nodes.length; i++) {
+        const n = ch.nodes[i];
+        if (!pred(n)) continue;
+        const d = Math.hypot(n.x - x, n.y - y);
+        if (d < bestD) { bestD = d; best = n; }
+      }
+    };
+
+    for (let r = 0; r <= maxR; r++) {
+      if (best && (r - 1) * cs > bestD) break;
+      if (r === 0) {
+        scanChunk(cx0, cy0);
+      } else {
+        for (let dx = -r; dx <= r; dx++) { scanChunk(cx0 + dx, cy0 - r); scanChunk(cx0 + dx, cy0 + r); }
+        for (let dy = -r + 1; dy <= r - 1; dy++) { scanChunk(cx0 - r, cy0 + dy); scanChunk(cx0 + r, cy0 + dy); }
+      }
+    }
+    return best;
   }
 
   findNodeById(nodeId) {

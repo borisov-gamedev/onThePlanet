@@ -712,7 +712,7 @@ export class CssRenderer {
 
     if (flOn && !player.isHidingInTent) {
       this.flashlightEl.classList.remove('hidden');
-      this.flashlightEl.style.transform = `translate3d(${camPxX}px, ${camPxY}px, 0) rotate(${player.facingRad}rad)`;
+      this.flashlightEl.style.transform = `translate3d(${plPxX}px, ${plPxY}px, 0) rotate(${player.facingRad}rad)`;
     } else this.flashlightEl.classList.add('hidden');
   }
 
