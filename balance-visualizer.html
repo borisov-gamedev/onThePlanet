@@ -376,7 +376,7 @@
   <div id="file-warn" class="file-warn hidden">
     <div class="file-warn-card">
       <h2 style="margin:0 0 10px;color:#facc15">Откройте страницу через локальный сервер</h2>
-      <p style="margin:0 0 10px">Эта страница напрямую импортирует модули вашей игры (<code>./js/config.js</code>, <code>./js/icons.js</code> и т.д.), чтобы всегда показывать актуальные данные проекта. Браузеры блокируют ES-модули при открытии через <code>file://</code>.</p>
+      <p style="margin:0 0 10px">Эта страница напрямую импортирует модули вашей игры (<code>./js/config.js</code>, <code>./js/icons/index.js</code> и т.д.), чтобы всегда показывать актуальные данные проекта. Браузеры блокируют ES-модули при открытии через <code>file://</code>.</p>
       <p style="margin:0">Положите <b>balance-visualizer.html</b> рядом с <b>index.html</b> и откройте тем же способом, что и саму игру (например, <b>VS Code Live Server</b> или <code>python -m http.server 8000</code> → <code>http://localhost:8000/balance-visualizer.html</code>).</p>
     </div>
   </div>
@@ -570,9 +570,9 @@
       BIOMES, BUSH_SPECIES, CROPS, MUSHROOMS, EXOTIC_PLANTS, CRYSTALS, ANIMALS, MONSTER_TYPES,
       STRUCTURE_DEFS, BARREL_FUNNEL_UPGRADE, RESEARCH_TREE,
     } from './js/config.js';
-    import { getIcon } from './js/icons.js';
-    import { COMPUTER_MODULE_ORDER, CPU_SPECS, COOLING_UPGRADES, formatBytes, formatHz } from './js/research.js';
-    import { getDomeUpgradeDef } from './js/structures.js';
+    import { getIcon } from './js/icons/index.js';
+    import { COMPUTER_MODULE_ORDER, CPU_SPECS, COOLING_UPGRADES, formatBytes, formatHz } from './js/systems/research.js';
+    import { getDomeUpgradeDef } from './js/systems/structures.js';
 
     const STORAGE_KEY = 'ps_balance_visualizer_state_v1';
     const $ = id => document.getElementById(id);
@@ -2027,7 +2027,7 @@
       }
       const produced = new Set([...STATE.RECIPES.map(r => r.output), ...STATE.FURNACE_RECIPES.map(f => f.output)]);
       const orphans = Object.values(STATE.CATALOG).filter(it =>
-        it.isResource && !usedAsInput.has(it.id) && !produced.has(it.id) && !it.eat && !it.isFuel && !it.smeltTo && it.id !== 'crude_oil'
+        it.isResource && !usedAsInput.has(it.id) && !produced.has(it.id) && !it.eat && !it.isFuel && !it.smeltTo && !it.isCompost && it.id !== 'crude_oil'
       );
 
       const auditEl = document.createElement('div');

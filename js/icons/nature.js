@@ -4,6 +4,7 @@ export const NATURE_ICONS = {
   dead_tree: `<svg viewBox="0 0 24 24"><path d="M12 21V6M12 13L7 8M12 10l5-4M12 16l4-2" fill="none" stroke="#7c5333" stroke-width="2.2" stroke-linecap="round"/></svg>`,
   charcoal_log: `<svg viewBox="0 0 24 24"><rect x="3" y="9" width="16" height="7" rx="2" fill="#1f2428" stroke="#090b0d" stroke-width="1.5"/><path d="M7 11l3 2M13 10.5l2 3" stroke="#f97316" stroke-width="1.2" stroke-linecap="round"/></svg>`,
   cactus: `<svg viewBox="0 0 24 24"><path d="M12 21V5a2 2 0 0 0-4 0v9H6V9M12 13h4V8" fill="none" stroke="#22c55e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  grass: `<svg viewBox="0 0 24 24"><path d="M12 20c0-5-1-10-4-14M12 20c0-6 .5-11 2-16M12 20c1.5-4.5 4-8.5 7-11M12 20c-2-4-4.5-7-7.5-9M12 20c2-3.5 2.5-7 3-11" fill="none" stroke="#4ade80" stroke-width="2" stroke-linecap="round"/><path d="M12 20c0-4 0-8-1-11" fill="none" stroke="#86efac" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   pond: `<svg viewBox="0 0 24 24"><path d="M3 13c2-2 4-2 6 0s4 2 6 0 4-2 6 0" fill="none" stroke="#bae6fd" stroke-width="1.8" stroke-linecap="round"/><path d="M5 17c2-1.5 4-1.5 6 0s4 1.5 6 0" fill="none" stroke="#7dd3fc" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   oil_pool: `<svg viewBox="0 0 24 24"><ellipse cx="12" cy="13.5" rx="9" ry="5.5" fill="#0f172a" stroke="#334155" stroke-width="1.4"/><ellipse cx="10" cy="12.5" rx="4" ry="1.8" fill="#312e81" opacity="0.65"/><circle cx="15.5" cy="14" r="1.4" fill="#0284c7" opacity="0.55"/></svg>`,
   magma_rift: `<svg viewBox="0 0 48 48"><path d="M5 40L15 29L20 31L26 22L33 17L43 8" fill="none" stroke="#231919" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 31L18 41M26 22L36 27M26 22L19 14M15 29L9 23" fill="none" stroke="#231919" stroke-width="5.5" stroke-linecap="round"/><path d="M6 39L15 29L20 31L26 22L33 17L42 9" fill="none" stroke="#ea580c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 31L18.5 39M26 22L34 26M26 22L20 15M15 29L10.5 24" fill="none" stroke="#dc2626" stroke-width="2.8" stroke-linecap="round"/><path d="M12 32.5L15.5 29L20 31L26 22L32 17.8L38 12.5" fill="none" stroke="#facc15" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 29.5L20 30.8L25.5 22.8L30.5 19" fill="none" stroke="#fef08a" stroke-width="1.2" stroke-linecap="round"/></svg>`,
@@ -22,7 +23,44 @@ export const NATURE_ICONS = {
   boar: `<svg viewBox="0 0 32 28"><ellipse cx="16" cy="24" rx="9" ry="2.3" fill="rgba(0,0,0,0.3)"/><path d="M9.5 18v5M13 18v5M18.5 18v5M21.5 18v5" stroke="#2f1f10" stroke-width="1.9" stroke-linecap="round"/><ellipse cx="15.5" cy="15" rx="8.2" ry="5" fill="#6b4423" stroke="#1c1108" stroke-width="1.6"/><path d="M22.8 16.2l3.4-1.8" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round"/><circle cx="21.5" cy="13.5" r="0.9" fill="#ef4444"/></svg>`,
   goat: `<svg viewBox="0 0 32 28"><ellipse cx="16" cy="24" rx="8.5" ry="2.2" fill="rgba(0,0,0,0.3)"/><path d="M9.5 17.5v5.5M12.5 17.5v5.5M18 17.5v5.5M21 17.5v5.5" stroke="#475569" stroke-width="1.7" stroke-linecap="round"/><ellipse cx="15" cy="15.2" rx="7" ry="4.4" fill="#f1f5f9" stroke="#475569" stroke-width="1.5"/><circle cx="22.8" cy="11.5" r="3.2" fill="#e2e8f0" stroke="#475569" stroke-width="1.4"/><path d="M21.6 9c-1.2-3 1.5-4.8 4-2.8" fill="none" stroke="#94a3b8" stroke-width="1.9" stroke-linecap="round"/><circle cx="24" cy="11.2" r="0.8" fill="#1e293b"/></svg>`,
   marsh_slug: `<svg viewBox="0 0 32 24"><ellipse cx="16" cy="20.5" rx="10" ry="2.2" fill="rgba(0,0,0,0.3)"/><path d="M5 18.5c0-4.8 4-8.2 10-8.2 5 0 9.5 3 9.5 7.5 0 1.8-2 2.2-5 2.2H8.5C6.2 20 5 19.6 5 18.5z" fill="#65a30d" stroke="#1a2e05" stroke-width="1.5"/><path d="M22 12.2l2-3.2M23.8 13.5l2.5-2" stroke="#a3e635" stroke-width="1.5" stroke-linecap="round"/><ellipse cx="13" cy="15" rx="3" ry="1.4" fill="#bef264" opacity="0.72"/></svg>`,
+
+  /* VARIED_ROCKS_BUSHES_V1 */
+  bush_empty: `<svg viewBox="0 0 32 28"><ellipse cx="16" cy="23.5" rx="10" ry="2.8" fill="rgba(0,0,0,0.28)"/><path d="M5 20c-1-4.5 1.8-8.5 5.5-9.2C11.5 6.8 14.2 5 17 5.2c3 .2 5.4 2.5 5.8 5.6 3.2.8 5.2 4.2 4.4 8.2-.7 3.2-3.8 4-11.2 4S5.8 23.2 5 20z" fill="#2d6a36" stroke="#143618" stroke-width="1.4"/><path d="M9.5 15.5c1.5-2.8 4.2-4.2 7-3.5 2.4.6 4.4 2.2 5.5 4.2" fill="none" stroke="#4ade80" stroke-width="1.3" opacity="0.45" stroke-linecap="round"/></svg>`,
+  bush_blue_berry: `<svg viewBox="0 0 32 28"><ellipse cx="16" cy="23.5" rx="10" ry="2.8" fill="rgba(0,0,0,0.28)"/><path d="M5 20c-1-4.5 1.8-8.5 5.5-9.2C11.5 6.8 14.2 5 17 5.2c3 .2 5.4 2.5 5.8 5.6 3.2.8 5.2 4.2 4.4 8.2-.7 3.2-3.8 4-11.2 4S5.8 23.2 5 20z" fill="#2d6a36" stroke="#143618" stroke-width="1.4"/><circle cx="11" cy="14" r="2.2" fill="#3b82f6" stroke="#1e3a8a" stroke-width="0.9"/><circle cx="16.5" cy="11.5" r="2.3" fill="#60a5fa" stroke="#1e3a8a" stroke-width="0.9"/><circle cx="21" cy="15.5" r="2.2" fill="#2563eb" stroke="#1e3a8a" stroke-width="0.9"/><circle cx="14.5" cy="18.2" r="2.1" fill="#3b82f6" stroke="#1e3a8a" stroke-width="0.9"/></svg>`,
+  bush_water_berry: `<svg viewBox="0 0 32 28"><ellipse cx="16" cy="23.5" rx="10" ry="2.8" fill="rgba(0,0,0,0.28)"/><path d="M5 20c-1-4.5 1.8-8.5 5.5-9.2C11.5 6.8 14.2 5 17 5.2c3 .2 5.4 2.5 5.8 5.6 3.2.8 5.2 4.2 4.4 8.2-.7 3.2-3.8 4-11.2 4S5.8 23.2 5 20z" fill="#2d6a42" stroke="#14361e" stroke-width="1.4"/><circle cx="11" cy="14.5" r="2.3" fill="#38bdf8" stroke="#0369a1" stroke-width="0.9"/><circle cx="17" cy="11.5" r="2.4" fill="#7dd3fc" stroke="#0369a1" stroke-width="0.9"/><circle cx="21" cy="16" r="2.2" fill="#0ea5e9" stroke="#0369a1" stroke-width="0.9"/><circle cx="15" cy="18.5" r="2.1" fill="#38bdf8" stroke="#0369a1" stroke-width="0.9"/></svg>`,
+  bush_red_berry: `<svg viewBox="0 0 32 28"><ellipse cx="16" cy="23.5" rx="10" ry="2.8" fill="rgba(0,0,0,0.28)"/><path d="M5 20c-1-4.5 1.8-8.5 5.5-9.2C11.5 6.8 14.2 5 17 5.2c3 .2 5.4 2.5 5.8 5.6 3.2.8 5.2 4.2 4.4 8.2-.7 3.2-3.8 4-11.2 4S5.8 23.2 5 20z" fill="#2d5f32" stroke="#143218" stroke-width="1.4"/><circle cx="11" cy="14" r="2.2" fill="#ef4444" stroke="#7f1d1d" stroke-width="0.9"/><circle cx="16.8" cy="11.5" r="2.3" fill="#f87171" stroke="#7f1d1d" stroke-width="0.9"/><circle cx="21" cy="15.5" r="2.2" fill="#dc2626" stroke="#7f1d1d" stroke-width="0.9"/><circle cx="14.8" cy="18.5" r="2.1" fill="#ef4444" stroke="#7f1d1d" stroke-width="0.9"/></svg>`,
+  bush_flowers: `<svg viewBox="0 0 32 28"><ellipse cx="16" cy="23.5" rx="10" ry="2.8" fill="rgba(0,0,0,0.28)"/><path d="M5 20c-1-4.5 1.8-8.5 5.5-9.2C11.5 6.8 14.2 5 17 5.2c3 .2 5.4 2.5 5.8 5.6 3.2.8 5.2 4.2 4.4 8.2-.7 3.2-3.8 4-11.2 4S5.8 23.2 5 20z" fill="#32733a" stroke="#163b1b" stroke-width="1.4"/><circle cx="11.2" cy="14" r="2.6" fill="#fef08a"/><circle cx="11.2" cy="14" r="1.1" fill="#f59e0b"/><circle cx="17.5" cy="11" r="2.7" fill="#fef08a"/><circle cx="17.5" cy="11" r="1.1" fill="#f59e0b"/><circle cx="21.2" cy="16.2" r="2.5" fill="#fde047"/><circle cx="21.2" cy="16.2" r="1" fill="#d97706"/></svg>`,
+  bush_sprout_world: `<svg viewBox="0 0 24 24"><ellipse cx="12" cy="20.5" rx="5.5" ry="1.8" fill="rgba(0,0,0,0.28)"/><path d="M12 20V10" stroke="#4ade80" stroke-width="2" stroke-linecap="round"/><path d="M12 13C8 12.5 5.5 10 6 7c3.2 0 5.5 2 6 6z" fill="#4ade80" stroke="#166534" stroke-width="1.1"/><path d="M12 11.5c.8-3.8 3-5.8 6.2-5.5-.2 3-2.4 5.2-6.2 5.5z" fill="#86efac" stroke="#166534" stroke-width="1.1"/></svg>`,
 };
+
+// Процедурная регистрация 6 разнообразных силуэтов для валунов и всех типов рудников
+const ROCK_SHAPES = [
+  { body: 'M5,23 L3,14 L10,6 L22,5 L30,13 L28,23 L16,26 Z', hi: 'M10,6 L22,5 L24,12 L13,13 Z', spots: [[11,16,2.6],[19,13,2.3],[22,19,2.1],[14,21,1.9]] },
+  { body: 'M4,22 L7,10 L17,4 L26,9 L31,18 L24,25 L10,25 Z', hi: 'M7,10 L17,4 L21,11 L12,14 Z', spots: [[13,13,2.5],[21,16,2.8],[15,20,2.2],[25,13,1.8]] },
+  { body: 'M3,20 L6,12 L14,8 L20,4 L29,10 L30,21 L18,25 L8,24 Z', hi: 'M14,8 L20,4 L25,11 L16,13 Z', spots: [[9,17,2.4],[18,12,2.5],[24,18,2.5],[14,21,2.0]] },
+  { body: 'M5,24 L3,16 L11,10 L15,5 L26,7 L31,16 L27,24 L15,25 Z', hi: 'M15,5 L26,7 L23,14 L13,12 Z', spots: [[10,18,2.6],[18,11,2.2],[25,17,2.4],[17,20,2.2]] },
+  { body: 'M4,23 L5,13 L13,6 L23,8 L29,5 L32,16 L26,24 L12,25 Z', hi: 'M13,6 L23,8 L19,14 L9,13 Z', spots: [[11,15,2.3],[22,12,2.7],[25,19,2.1],[14,21,2.4]] },
+  { body: 'M6,24 L2,15 L9,7 L19,6 L28,11 L30,20 L21,26 L11,25 Z', hi: 'M9,7 L19,6 L22,12 L12,14 Z', spots: [[10,16,2.4],[17,14,2.6],[24,16,2.2],[16,21,2.0]] },
+];
+const VEIN_PALETTES = {
+  boulder: { base: '#7f878f', hi: '#a7b0b8', stroke: '#353a40', ore: null },
+  iron:    { base: '#5f6773', hi: '#828d9c', stroke: '#252a32', ore: '#cbd5e1', oreHi: '#f1f5f9' },
+  copper:  { base: '#6e5c53', hi: '#8d7569', stroke: '#2e241f', ore: '#ea580c', oreHi: '#fb923c' },
+  coal:    { base: '#3d4147', hi: '#596069', stroke: '#15171a', ore: '#181a1d', oreHi: '#4b5563' },
+  lead:    { base: '#49505c', hi: '#6a7485', stroke: '#1b1f26', ore: '#94a3b8', oreHi: '#64748b' },
+  cryo:    { base: '#436e8a', hi: '#6ba4c7', stroke: '#163447', ore: '#38bdf8', oreHi: '#e0f2fe' },
+  uranium: { base: '#4a5738', hi: '#66784e', stroke: '#1f2912', ore: '#a3e635', oreHi: '#fef08a' },
+  magma:   { base: '#4a3533', hi: '#694945', stroke: '#1f1210', ore: '#f97316', oreHi: '#fde047' },
+};
+for (const [sub, pal] of Object.entries(VEIN_PALETTES)) {
+  ROCK_SHAPES.forEach((sh, idx) => {
+    const spotsSvg = pal.ore ? sh.spots.map(([cx, cy, r], si) =>
+      `<polygon points="${cx - r},${cy} ${cx},${cy - r * 1.1} ${cx + r * 0.9},${cy - r * 0.2} ${cx + r * 0.4},${cy + r} ${cx - r * 0.7},${cy + r * 0.8}" fill="${si % 2 ? pal.oreHi : pal.ore}" stroke="${pal.stroke}" stroke-width="0.7"/>`
+    ).join('') : `<path d="M9,16 L16,14 L22,19 M14,19 L19,22" fill="none" stroke="${pal.stroke}" stroke-width="1.2" opacity="0.55" stroke-linecap="round"/>`;
+    NATURE_ICONS[`${sub === 'boulder' ? 'boulder' : 'vein_' + sub}_${idx}`] =
+      `<svg viewBox="0 0 34 28"><ellipse cx="17" cy="24.2" rx="13" ry="3" fill="rgba(0,0,0,0.34)"/><path d="${sh.body}" fill="${pal.base}" stroke="${pal.stroke}" stroke-width="1.5" stroke-linejoin="round"/><path d="${sh.hi}" fill="${pal.hi}" opacity="0.75"/>${spotsSvg}</svg>`;
+  });
+}
 
 export function buildPlayerSpriteSvg(slots = {}, activeItemId = null, flashlightOn = false) {
   const bp = slots['backpack']?.id || null;

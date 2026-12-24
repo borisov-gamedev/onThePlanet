@@ -68,6 +68,17 @@ export class GameTime {
       || { id: 'calm', level: 0, label: 'Штиль', glyph: '------|', minMs: 0, maxMs: 1, tempDelta: 0, envMult: 1, movePenalty: 0 };
   }
 
+  getEffectiveWind(minWindMs = 0) {
+    const baseMs = this.windSpeedMs || 0;
+    const minMs = Math.max(0, Math.min(26.0, Number(minWindMs) || 0));
+    const effMs = Number(Math.min(26.0, Math.max(baseMs, minMs)).toFixed(1));
+    if (effMs <= baseMs + 0.05) return { speedMs: effMs, info: this.getWindInfo() };
+    const lvl = effMs >= 17.5 ? 4 : effMs >= 10.5 ? 3 : effMs >= 5.0 ? 2 : effMs >= 2.0 ? 1 : 0;
+    const id = WIND_ORDER[lvl] || 'storm';
+    const info = REGISTRY.get('windLevels', id) || REGISTRY.list('windLevels')[lvl] || this.getWindInfo();
+    return { speedMs: effMs, info };
+  }
+
   isSkyHiddenByClouds() { return this.getSkyInfo().cloudCover >= 0.99; }
 
   getFormattedClock() {
@@ -161,7 +172,7 @@ export class GameTime {
 
     const storm = this.getStormState(isExtreme);
     if (storm.active) temp += biomeTempOffset >= 15 ? storm.heatBoost : storm.coldDrop;
-    return temp;
+    return Math.max(-150, Math.min(800, temp));
   }
 
   startTask({ title, gameSeconds, kind = 'generic', onProgress, onComplete, onInterrupt }) {

@@ -1,6 +1,6 @@
 import { CONFIG, CATALOG, formatApproxWeight, quantizeWeightStep } from '../config.js';
-import { STRUCTURE_DEFS } from '../structures.js';
-import { getIcon } from '../icons.js';
+import { STRUCTURE_DEFS } from '../systems/structures.js';
+import { getIcon } from '../icons/index.js';
 
 const $ = id => document.getElementById(id);
 const mx = (a, b, t) => 'rgb(' + a.map((v, i) => Math.round(v + (b[i] - v) * t)) + ')';
@@ -137,7 +137,7 @@ const DEBUFF_INFO_DATA = {
   },
 };
 
-const BLOCKING_MODALS = ['modal-inventory', 'modal-structure', 'modal-build', 'action-modal-overlay', 'modal-death', 'modal-victory', 'debuff-alert-overlay', 'debuff-info-overlay'];
+const BLOCKING_MODALS = ['modal-inventory', 'modal-structure', 'modal-build', 'modal-creative', 'action-modal-overlay', 'craft-modal-overlay', 'item-modal-overlay', 'dismantle-confirm-overlay', 'modal-death', 'modal-victory', 'debuff-alert-overlay', 'debuff-info-overlay', 'main-menu-overlay', 'menu-dialog-overlay'];
 
 export class HudUI {
   constructor(handlers) {
@@ -496,13 +496,17 @@ export class HudUI {
       }
     }
 
-    const season = time.getSeason(), sky = time.getSkyInfo(), wind = time.getWindInfo();
-    const bSample = this.currentWorld?.getBiomeSampleAt ? this.currentWorld.getBiomeSampleAt(player.x, player.y, time.hourOfDay) : { biome: { name: 'Поляна' }, tempOffset: 0, isExtreme: false };
+    /* HUD_EFF_WIND_V1 */
+    const season = time.getSeason(), sky = time.getSkyInfo();
+    const bSample = this.currentWorld?.getBiomeSampleAt ? this.currentWorld.getBiomeSampleAt(player.x, player.y, time.hourOfDay) : { biome: { name: 'Поляна' }, tempOffset: 0, isExtreme: false, minWindMs: 0 };
+    const effW = time.getEffectiveWind ? time.getEffectiveWind(bSample.minWindMs || 0) : { info: time.getWindInfo(), speedMs: time.windSpeedMs };
+    const wind = effW.info;
     const ambTemp = time.getAmbientTemp(bSample.tempOffset || 0, Boolean(bSample.isExtreme));
     this.updatePrecipitation(time, player, bSample, ambTemp);
 
-    const skyText = sky.rainLevel > 0 && ambTemp <= 0 ? (sky.rainLevel >= 3 ? 'Метель' : 'Снег') : sky.label;
-    $('env-day-season').textContent = `Д${time.day} • ${season.name} • ${bSample.biome?.name || 'Поляна'} • ${skyText}`;
+    const skyText = (bSample.polarStorm || 0) >= 0.35 ? 'Полярная буря' : (bSample.southStorm || 0) >= 0.45 ? 'Магм. буря' : (sky.rainLevel > 0 && ambTemp <= 0 ? (sky.rainLevel >= 3 ? 'Метель' : 'Снег') : sky.label);
+    const elevTag = bSample.elevName && bSample.level >= 0 ? ` (${bSample.elevName})` : '';
+    $('env-day-season').textContent = `Д${time.day} • ${season.name} • ${bSample.biome?.name || 'Поляна'}${elevTag} • ${skyText}`;
 
     const clockEl = $('env-clock');
     if (hasWatch) { clockEl.textContent = time.getFormattedClock(); clockEl.classList.remove('hidden'); }
@@ -510,7 +514,7 @@ export class HudUI {
 
     this.renderWindArrow(wind, time.windAngleRad);
     const windMsEl = $('env-wind-ms');
-    if (hasWindSensor) { windMsEl.textContent = `${time.windSpeedMs.toFixed(1)} м/с`; windMsEl.classList.remove('hidden'); }
+    if (hasWindSensor) { windMsEl.textContent = `${effW.speedMs.toFixed(1)} м/с`; windMsEl.classList.remove('hidden'); }
     else windMsEl.classList.add('hidden');
 
     $('env-dark-badge').classList.toggle('hidden', lightLevel >= CONFIG.DARKNESS_THRESHOLD);
@@ -529,12 +533,20 @@ export class HudUI {
 
     const hideBanner = $('tent-hide-banner');
     if (hideBanner) {
+      /* VEHICLE_BANNER_TELEMETRY_V1 */
       if (mountedVehicle) {
         hideBanner.classList.remove('hidden');
         const w = Math.round(mountedVehicle.wearPct || 0);
-        hideBanner.textContent = mountedVehicle.kind === 'drone'
-          ? `В полёте на «${mountedVehicle.name}» — WASD полёт, E — посадка • Заряд: ${Math.round(mountedVehicle.energyEu || 0)} EU • Износ: ${w}%`
-          : `За рулём «${mountedVehicle.name}» — WASD движение, E — выйти • Топливо: ${(mountedVehicle.fuelKg || 0).toFixed(1)} кг • Износ: ${w}%`;
+        if (mountedVehicle.kind === 'drone') {
+          const alt = (mountedVehicle.altitudeM || 0).toFixed(1);
+          const drain = (mountedVehicle.currentEuDrain || 0).toFixed(1);
+          const spd = Math.round(Math.hypot(mountedVehicle.vx || 0, mountedVehicle.vy || 0) * 3.6);
+          hideBanner.textContent = `В полёте на «${mountedVehicle.name}» — WASD полёт, E — посадка • ${spd} км/ч • Выс.: ${alt} м • -${drain} EU/с • Заряд: ${Math.round(mountedVehicle.energyEu || 0)} EU • Износ: ${w}%`;
+        } else {
+          const spd = Math.round(Math.abs(mountedVehicle.speedMps || 0) * 3.6);
+          const gear = (mountedVehicle.speedMps || 0) < -0.15 ? ' (R)' : '';
+          hideBanner.textContent = `За рулём «${mountedVehicle.name}» — W/S газ/тормоз, A/D поворот, E — выйти • ${spd} км/ч${gear} • Топливо: ${(mountedVehicle.fuelKg || 0).toFixed(1)} кг • Износ: ${w}%`;
+        }
       } else {
         hideBanner.classList.toggle('hidden', !player.isHidingInTent);
         if (player.isHidingInTent) {
@@ -668,12 +680,17 @@ export class HudUI {
       $('task-cancel-btn').style.display = player.isForcedSleeping ? 'none' : 'inline-block';
     } else $('task-overlay').classList.add('hidden');
 
-    if ($('hotbar-weight-fill') && $('hotbar-weight-lbl')) {
-      const shownW = hasScales ? ov.totalKg : quantizeWeightStep(ov.totalKg);
+    if ($('hotbar-weight-track') && $('hotbar-weight-lbl')) {
+      const wb = inv.getWeightBreakdown ? inv.getWeightBreakdown() : null;
       const maxStr = fmtCarryLimit(ov.maxKg);
-      const barColor = ov.zone === 'red' ? '#ef4444' : ov.zone === 'yellow' ? '#facc15' : ov.zone === 'white' ? '#ffffff' : '#cbd5e1';
-      $('hotbar-weight-fill').style.width = `${Math.min(100, (shownW / Math.max(0.1, ov.maxKg)) * 100)}%`;
-      $('hotbar-weight-fill').style.backgroundColor = barColor;
+      if (wb) {
+        const denom = Math.max(0.1, ov.totalKg > ov.maxKg ? ov.totalKg : ov.maxKg);
+        const segDefs = [['res','#38bdf8'],['items','#fb923c'],['equip','#facc15'],['food','#4ade80'],['seeds','#c084fc'],['worn','#2dd4bf']];
+        $('hotbar-weight-track').innerHTML = segDefs
+          .filter(([k]) => wb[k] > 0.0005)
+          .map(([k, clr]) => `<span class="wbar-seg" style="width:${((wb[k] / denom) * 100).toFixed(2)}%;background:${clr}"></span>`)
+          .join('');
+      }
       $('hotbar-weight-lbl').style.color = ov.zone === 'red' ? '#fca5a5' : ov.zone === 'yellow' ? '#fde047' : '#e2e8f0';
       $('hotbar-weight-lbl').textContent = hasScales ? `${ov.totalKg.toFixed(3)} / ${maxStr} кг` : `${formatApproxWeight(ov.totalKg)} / ${maxStr} кг`;
     }
@@ -752,16 +769,18 @@ export class HudUI {
         : '';
       const badgesHtml = defInfo.badges.length ? `<div class="def-badge-row">${defInfo.badges.map(b => `<span class="def-badge-pill"><span class="def-pill-ico">${getIcon(b.iconKey)}</span><span>${b.label}</span></span>`).join('')}</div>` : '';
       const hpBar = bar('Здоровье', m.hp, m.maxHp, m.hp / Math.max(1, m.maxHp) < 0.3 ? '#ef4444' : '#f87171', hasElec ? `${m.hp.toFixed(1)} / ${m.maxHp}` : `около ${Math.round((m.hp / Math.max(1, m.maxHp)) * 100)}%`);
-      const sm = m.sizeMult || 1.0, szTag = sm >= 1.18 ? ' • Размер: <b>гигантский</b>' : sm >= 1.08 ? ' • Размер: <b>крупный</b>' : sm < 0.90 ? ' • Размер: мелкий' : '';
+      const sm = m.sizeMult || 1.0, szTag = sm >= 1.80 ? ' • Размер: <b style="color:#f472b6">аномальный</b>' : sm >= 1.18 ? ' • Размер: <b>гигантский</b>' : sm >= 1.08 ? ' • Размер: <b>крупный</b>' : sm < 0.90 ? ' • Размер: мелкий' : '';
+      const mutTag = m.isMutant ? ' • <b style="color:#facc15">Мутация (без эволюции)</b>' : '';
       const body = hasElec && target.resists
-        ? `<span>Электронный сканер: Урон <b>${m.damage}</b> • Скорость <b>${m.speedKmh}</b> км/ч${szTag}</span><span>Физическая защита: <b>${target.resists.physical}</b> • Огонь: <b>${target.resists.fire}</b> • Крио: <b>${target.resists.cold}</b></span><span>Кислота: <b>${target.resists.acid}</b> • Токсины: <b>${target.resists.toxic}</b></span>`
-        : `<span>${approxLabel}: Здоровье ${fmtHp(m.hp, m.maxHp)}${szTag}</span><span>Защита: <b>${defInfo.tierLabel}</b></span>`;
+        ? `<span>Электронный сканер: Урон <b>${m.damage}</b> • Скорость <b>${m.speedKmh}</b> км/ч${szTag}${mutTag}</span><span>Физическая защита: <b>${target.resists.physical}</b> • Огонь: <b>${target.resists.fire}</b> • Крио: <b>${target.resists.cold}</b></span><span>Кислота: <b>${target.resists.acid}</b> • Токсины: <b>${target.resists.toxic}</b></span>`
+        : `<span>${approxLabel}: Здоровье ${fmtHp(m.hp, m.maxHp)}${szTag}${mutTag}</span><span>Защита: <b>${defInfo.tierLabel}</b></span>`;
       html = `${mkHead(m.icon || m.typeKey, m.name, '', true, shieldBadge)}${hpBar}<div class="tip-body">${body}</div>${badgesHtml}`;
     } else if (target.type === 'animal') {
       tone = 'tip-animal';
       const a = target.data, bm = { skittish: 'пугливое', neutral: 'нейтральное', passive: 'мирное', territorial: 'территориальное', predator: 'хищник' };
       const sm = a.sizeMult || 1.0, szTag = sm >= 1.18 ? ' • Размер: <b>гигантский</b>' : sm >= 1.08 ? ' • Размер: <b>крупный</b>' : sm < 0.90 ? ' • Размер: мелкий' : '';
-      html = `${mkHead(a.icon || a.typeKey, a.name, '', true)}${bar('Здоровье', a.hp, a.maxHp, '#fbbf24', hasElec ? `${a.hp.toFixed(1)} / ${a.maxHp}` : `около ${Math.round((a.hp / Math.max(1, a.maxHp)) * 100)}%`)}<div class="tip-body"><span>Поведение: ${bm[a.behavior] || 'обычное'}${szTag}</span><span>${hasElec ? `Скорость: <b>${a.speedKmh}</b> километров в час • Урон: <b>${a.damage}</b>` : `${approxLabel}: Здоровье ${fmtHp(a.hp, a.maxHp)}`}</span><span>Левый клик — осмотр / атака вблизи</span></div>`;
+      const behTxt = a.isAggMutant ? '<b style="color:#f87171">агрессивный мутант</b>' : (bm[a.behavior] || 'обычное');
+      html = `${mkHead(a.icon || a.typeKey, a.name, '', true)}${bar('Здоровье', a.hp, a.maxHp, '#fbbf24', hasElec ? `${a.hp.toFixed(1)} / ${a.maxHp}` : `около ${Math.round((a.hp / Math.max(1, a.maxHp)) * 100)}%`)}<div class="tip-body"><span>Поведение: ${behTxt}${szTag}</span><span>${hasElec ? `Скорость: <b>${a.speedKmh}</b> километров в час • Урон: <b>${a.damage}</b>` : `${approxLabel}: Здоровье ${fmtHp(a.hp, a.maxHp)}`}</span><span>Левый клик — осмотр / атака вблизи</span></div>`;
     } else if (target.type === 'hive') {
       tone = 'tip-danger';
       const h = target.data;
@@ -773,6 +792,10 @@ export class HudUI {
       tone = 'tip-power';
       const s = target.data;
       html = `${mkHead('dome_socket', s.label, '', true)}<div class="tip-body"><span>${target.dismantleMode ? '<b class="req-miss">Левый клик — снять розетку</b>' : `Проходная розетка • ${s.powered ? '<b class="req-ok">Энергия есть</b>' : 'Нет энергии'} • Подключено кабелей: ${s.cableCount}`}</span></div>`;
+    } else if (target.type === 'dome_door') {
+      const d = target.data;
+      tone = d.open && !d.airlockBuilt ? 'tip-danger' : 'tip-struct';
+      html = `${mkHead('s_dome', `Дверь ${d.idx + 1} (${d.domeName})`, '', true)}<div class="tip-body"><span>Состояние: <b>${d.open ? 'Открыта' : 'Закрыта'}</b> • Режим: <b>${d.auto ? 'Авто' : 'Ручной'}</b></span><span>${d.airlockBuilt ? '<b class="req-ok">Шлюз «Сенцы» установлен</b>' : 'Нет шлюза — при открытии климат уходит наружу'}</span><span>Левый клик — настроить / Сенцы</span></div>`;
     } else if (target.type === 'dome_module') {
       const m = target.data;
       tone = m.kind === 'air_conditioner' ? 'tip-power' : 'tip-struct';
@@ -796,7 +819,8 @@ export class HudUI {
     } else if (target.type === 'logistics') {
       tone = 'tip-power';
       const l = target.data, nm = l.kind === 'conveyor' ? 'Конвейер' : 'Труба';
-      html = `${mkHead(l.kind === 'conveyor' ? 's_conveyor' : 's_pipe', `${nm} (${l.lengthM} метров)`, '', true)}${l.built ? '' : bar('Железные слитки', l.deliveredIronKg, l.needIronKg, '#38bdf8', `${l.deliveredIronKg.toFixed(1)} / ${l.needIronKg} кг`)}<div class="tip-body"><span>${target.dismantleMode ? '<b class="req-miss">Левый клик — разобрать</b>' : (l.built ? `Внутри порций: <b>${l.packets.length}</b>${l.jammed ? ' • <b style="color:#f59e0b">ПРОБКА</b>' : ''}` : 'Левый клик — построить')}</span></div>`;
+      const fltTxt = l.kind === 'conveyor' ? `<span>Фильтр: <b>${l.filterItemId ? (CATALOG[l.filterItemId]?.name || l.filterItemId) : 'не задан (клик — настроить)'}</b></span>` : '';
+      html = `${mkHead(l.kind === 'conveyor' ? 's_conveyor' : 's_pipe', `${nm} (${l.lengthM} метров)`, '', true)}${l.built ? '' : bar('Железные слитки', l.deliveredIronKg, l.needIronKg, '#38bdf8', `${l.deliveredIronKg.toFixed(1)} / ${l.needIronKg} кг`)}<div class="tip-body">${l.built && !target.dismantleMode ? fltTxt : ''}<span>${target.dismantleMode ? '<b class="req-miss">Левый клик — разобрать</b>' : (l.built ? `Внутри порций: <b>${l.packets.length}</b>${l.jammed ? ' • <b style="color:#f59e0b">ПРОБКА</b>' : ''}` : 'Левый клик — построить')}</span></div>`;
     } else if (target.type === 'tunnel') {
       tone = 'tip-struct';
       const t = target.data;
@@ -815,6 +839,7 @@ export class HudUI {
       } else if (n.kind === 'magma_rift') { tone = 'tip-danger'; hint = 'Маленький разлом — жар до <b>+320°C</b> вплотную'; }
       else if (n.kind === 'oil_pool') hint = 'Нефтяная лужа — добывается Нефтенасосом (Тир 4)';
       else if (n.kind === 'cactus') hint = 'Левый клик — мякоть кактуса и 2–4 семени';
+      else if (n.kind === 'grass') hint = 'Левый клик — собрать листья (5 мин)';
       else if (n.kind === 'bush' && n.isPlanted && n.stage === 'sprout') {
         bars += bar('Рост', n.growthHours, n.growTargetHours, n.fertilized ? '#4ade80' : '#38bdf8', `${Math.round((n.growthHours / Math.max(0.1, n.growTargetHours)) * 100)}%`);
         hint = `${n.lastGrowthStatus || ''}${n.fertilized ? ' • Удобрено (ускорение ×1.6)' : ''} • Правый клик — выкопать`;
@@ -865,7 +890,10 @@ export class HudUI {
         } else if (s.kind === 'wooden_barrel' || s.kind === 'metal_cistern') {
           const maxL = s.kind === 'metal_cistern' ? 250 : 25;
           bars += bar(`Вода (${waterNames[s.waterType] || 'пусто'})`, s.waterLiters || 0, maxL, s.waterType === 'clean' ? '#38bdf8' : '#84cc16', `${(s.waterLiters || 0).toFixed(1)} / ${maxL} литров`);
-          lines.push(s.hasFunnel ? 'Воронка установлена' : 'Левый клик — открыть');
+          if (s.kind === 'wooden_barrel') {
+            if (s.hasBarrelFilter) bars += bar('Фильтр бочки', s.barrelFilterLitersLeft || 0, 25, (s.barrelFilterLitersLeft || 0) > 0.05 ? '#38bdf8' : '#ef4444', `${(s.barrelFilterLitersLeft || 0).toFixed(1)} / 25 л`);
+            lines.push(s.barrelOpen ? 'Крышка: <b>открыта</b> (собирает дождь)' : 'Крышка: закрыта');
+          } else lines.push('Левый клик — открыть');
         } else if (s.kind === 'auto_drill' || s.kind === 'deep_drill' || s.kind === 'bio_extractor') {
           const maxH = s.kind === 'deep_drill' ? 300 : 100;
           bars += bar('Бункер', s.hopperKg || 0, maxH, s.working ? '#f59e0b' : '#64748b', `${(s.hopperKg || 0).toFixed(1)} / ${maxH} кг`);
@@ -873,14 +901,18 @@ export class HudUI {
         } else if (s.kind === 'quantum_beacon') {
           bars += bar('Заряд энергии', s.beaconChargeEu || 0, 50000, s.beaconReady ? '#4ade80' : '#38bdf8', `${Math.round(s.beaconChargeEu || 0)} / 50000 единиц`);
           lines.push(s.beaconReady ? '<b class="req-ok">ГОТОВ К ЗАПУСКУ!</b>' : 'Требуется 150 единиц энергии в секунду');
-        } else if (s.kind === 'research_computer' || s.kind === 'server_rack') {
+        } else if (s.kind === 'research_computer') {
+          lines.push(`${s.powered ? '<b class="req-ok">Питание EU есть (5 EU/с)</b>' : '<b class="req-miss">Нет питания EU</b>'} • Левый клик — открыть дерево`);
+          if (s.activeAutoResearchId) lines.push(`Автоисследование активно${s.autoPauseReason ? ` (${s.autoPauseReason})` : ''}`);
+        } else if (s.kind === 'server_rack') {
           const m = s.computeMetrics;
           if (m) {
             bars += bar('Нагрев', m.heatW, Math.max(1, m.coolingCapW), m.overheated ? '#ef4444' : '#38bdf8', `${m.heatW} / ${m.coolingCapW} Ватт`);
-            lines.push(`Скорость данных: <b>${m.effectiveHz} Бит/сек</b> (процессоров: ${m.count}) • ${s.powered ? '<b class="req-ok">Питание есть</b>' : '<b class="req-miss">Нет питания</b>'}`);
-          } else lines.push(`Процессоров: ${s.cpuCount || 0} • Левый клик — настроить`);
+            lines.push(`Скорость: <b>${m.effectiveHz} Бит/сек</b> (процессоров: ${m.count}/8) • ${s.powered ? '<b class="req-ok">EU ✓</b>' : '<b class="req-miss">Нет EU</b>'}`);
+          } else lines.push(`Процессоров: ${s.cpuCount || 0}/8 • Левый клик — открыть ячейки`);
         } else if (s.kind === 'dome' || s.kind === 'composite_dome') {
-          lines.push(`Радиус: ${s.radius.toFixed(1)} метров • Розеток: <b>${(s.sockets || []).length}</b> • ${s.powered ? '<b class="req-ok">Питание есть</b>' : 'Нет питания'}`);
+          lines.push(`Внутри: <b>${(s.interiorTemp ?? s.targetTemp ?? 21).toFixed(1)}°C</b> (R=${s.radius.toFixed(1)} м) • ${s.powered ? '<b class="req-ok">EU есть</b>' : 'Нет EU'}`);
+          if (s.airLeakActive) lines.push('<b class="req-miss">⚠ Утечка климата через открытую дверь!</b>');
           if (s.hasVentilation) bars += bar('Воздушный фильтр', s.filterIntegrity || 0, 100, '#38bdf8');
           if (s.hasRoofFunnel) bars += bar('Бак крыши', s.waterLiters || 0, 200, '#7dd3fc', `${(s.waterLiters || 0).toFixed(1)} / 200 литров`);
         } else if (s.kind === 'offshore_pump') {
@@ -896,6 +928,16 @@ export class HudUI {
           bars += bar('Топливо', s.fuelLiters || 0, 100, '#facc15', `${(s.fuelLiters || 0).toFixed(1)} кг`);
         } else if (s.kind === 'decon_station') {
           bars += bar('Чистая вода', s.waterLiters || 0, 50, '#38bdf8', `${(s.waterLiters || 0).toFixed(1)} / 50 литров`);
+        } else if (s.kind === 'decon_room') {
+          bars += bar('Чистая вода', s.waterLiters || 0, 80, '#38bdf8', `${(s.waterLiters || 0).toFixed(1)} / 80 литров`);
+          lines.push(s.powered ? 'Мойка 10 мин (полное очищение)' : '<b class="req-miss">Нужно 25 EU/с</b>');
+        } else if (s.kind === 'wind_turbine') {
+          bars += bar('Выработка энергии', s.currentOutputEu || 0, CONFIG.ENERGY?.WIND_TURBINE_MAX_EU || 32, '#38bdf8', `+${s.currentOutputEu || 0} / ${CONFIG.ENERGY?.WIND_TURBINE_MAX_EU || 32} EU/с`);
+        } else if (s.kind === 'nuclear_plant') {
+          bars += bar('Урановая руда', s.uraniumOreKg || 0, 100, '#84cc16', `${(s.uraniumOreKg || 0).toFixed(1)} / 100 кг`);
+          bars += bar('Активный уран', s.enrichedUraniumKg || 0, 30, '#bef264', `${(s.enrichedUraniumKg || 0).toFixed(2)} / 30 кг`);
+          bars += bar('Вода турбины', s.waterLiters || 0, 150, '#38bdf8', `${(s.waterLiters || 0).toFixed(1)} / 150 л`);
+          lines.push(s.running ? `<b class="req-ok">Работает (+${CONFIG.ENERGY?.NUCLEAR_OUTPUT_EU || 450} EU/с, ${Math.round(s.reactorTempC || 25)}°C)</b>` : (s.stopReason || 'Остановлена'));
         } else if (s.kind === 'oxygen_station') {
           bars += bar('Чистая вода', s.waterLiters || 0, 40, '#38bdf8', `${(s.waterLiters || 0).toFixed(1)} / 40 литров`);
           lines.push(s.powered ? '<b class="req-ok">Готова к заправке O₂ (18 EU/с)</b>' : '<b class="req-miss">Нужно 18 EU/с</b>');
@@ -906,16 +948,21 @@ export class HudUI {
         } else if (s.kind === 'survival_pod') {
           bars += bar('Заряд энергии', s.podEnergyEu || 0, 3000, '#4ade80', `${Math.round(s.podEnergyEu || 0)} / 3000 единиц`);
           bars += bar('Хладагент', s.coolantKg || 0, 10, '#7dd3fc', `${(s.coolantKg || 0).toFixed(1)} / 10 кг`);
+        /* HUD_VEH_LIMITS_V3 */
         } else if (s.kind === 'rover') {
-          bars += bar('Топливо', s.fuelKg || 0, 50, '#facc15', `${(s.fuelKg || 0).toFixed(1)} / 50 кг`);
+          bars += bar('Топливо', s.fuelKg || 0, 100, '#facc15', `${(s.fuelKg || 0).toFixed(1)} / 100 л`);
           bars += bar('Износ', s.wearPct || 0, 100, '#f87171', `${Math.round(s.wearPct || 0)}%`);
         } else if (s.kind === 'drone') {
-          const maxE = 1500 + (s.droneModules || []).filter(m => m === 'battery').length * 2000;
-          bars += bar('Заряд энергии', s.energyEu || 0, maxE, '#38bdf8', `${Math.round(s.energyEu || 0)} / ${maxE} единиц`);
+          const mods = s.droneModules || [];
+          const maxE = 1500 + mods.filter(m => m === 'battery').length * 2000 + mods.filter(m => m === 'battery_hc').length * 6000;
+          bars += bar('Заряд энергии', s.energyEu || 0, maxE, '#38bdf8', `${Math.round(s.energyEu || 0)} / ${maxE} EU`);
           bars += bar('Износ', s.wearPct || 0, 100, '#f87171', `${Math.round(s.wearPct || 0)}%`);
         } else if (s.kind === 'rocket_pad') {
-          bars += bar('Топливо', s.fuelKg || 0, 100, '#facc15', `${(s.fuelKg || 0).toFixed(1)} / 100 кг`);
+          bars += bar('Топливо', s.fuelKg || 0, 1000, '#facc15', `${(s.fuelKg || 0).toFixed(1)} / 1000 л`);
           bars += bar('Износ', s.wearPct || 0, 100, '#f87171', `${Math.round(s.wearPct || 0)}%`);
+        } else if (s.kind === 'landing_beacon') {
+          const sn = { n: 'сверху (С)', s: 'снизу (Ю)', w: 'слева (З)', e: 'справа (В)' }[s.landingSide || 's'] || 'снизу (Ю)';
+          lines.push(`Посадка ракеты: <b>${sn}</b>`);
         } else if (def?.bioStationType) {
           bars += bar('Рост', s.bioProgressPct || 0, 100, '#4ade80', `${Math.round(s.bioProgressPct || 0)}%`);
           if (s.bioReadyLoot) lines.push('<b class="req-ok">Готово к сбору!</b>');

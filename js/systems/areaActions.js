@@ -47,6 +47,7 @@ function classifyResourceNode(node) {
   if (node.kind === 'stick') return { key: 'stick', name: 'Палки на земле', iconKey: 'wood', isTimed: false };
   if (node.kind === 'stone') return { key: 'stone', name: 'Камни на земле', iconKey: 'stone', isTimed: false };
   if (node.kind === 'cactus') return { key: 'cactus', name: 'Кактусы', iconKey: 'cactus', isTimed: false };
+  if (node.kind === 'grass') return { key: 'grass', name: 'Трава (листья)', iconKey: 'grass', isTimed: false, baseMinutes: node.baseMinutes || 5 };
   if (!node.isTimedGather || (node.remainingKg || 0) <= 0.01) return null;
 
   if (node.kind === 'vein') {
@@ -174,7 +175,7 @@ export function analyzeSelectionArea(rawRect, { player, world, structures, time,
       let ySum = 0;
       for (const v of Object.values(n.yields || {})) ySum += Number(v) || 0;
       grp.totalKg = Number((grp.totalKg + ySum).toFixed(2));
-      grp.estMinutes += 0.5;
+      grp.estMinutes += (n.baseMinutes || 0.5);
     }
   }
   const lootDropsInRect = (world.lootDrops || []).filter(d =>
@@ -256,7 +257,7 @@ export function planAreaGather(selectedKeys, analysis, player) {
   let cx = player.x, cy = player.y, totalMin = 0;
   const steps = ordered.map(t => {
     const walkMin = estimateWalkMinutes(cx, cy, t.x, t.y, player);
-    let actMin = 0.5;
+    let actMin = t.node?.baseMinutes || 0.5;
     if (t.isTimed) {
       const cat = t.node.gatherCategory || 'stone';
       const best = inv.findBestToolFor(cat);

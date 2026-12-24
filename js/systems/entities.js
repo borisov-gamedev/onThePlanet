@@ -72,6 +72,36 @@ function stepSmoothVelocity(ent, targetVx, targetVy, maxSpeed, dt) {
 
 const EVO_TYPES = ['physical', 'fire', 'cold', 'acid', 'toxic'];
 const HIVE_EVO_BUDGET_CAP = 12.0;
+
+function rollBalancedMultipliers(count = 4, minRaw = 0.35, maxRaw = 1.85, minOut = 0.45, maxOut = 1.75) {
+  const raw = Array.from({ length: count }, () => minRaw + Math.random() * (maxRaw - minRaw));
+  const avg = raw.reduce((a, b) => a + b, 0) / count;
+  let norm = raw.map(v => Math.max(minOut, Math.min(maxOut, v / avg)));
+  const avg2 = norm.reduce((a, b) => a + b, 0) / count;
+  norm = norm.map(v => Number(Math.max(minOut, Math.min(maxOut, v / avg2)).toFixed(2)));
+  return norm;
+}
+
+function rollRadMutation(isAnomalous = false) {
+  const [hpMult, dmgMult, spdMult, atkRateMult] = rollBalancedMultipliers(4);
+  const resBudget = isAnomalous ? randBetween(4.5, 11.0) : randBetween(3.0, 8.5);
+  const resCap = isAnomalous ? 6.5 : 5.5;
+  const weights = {};
+  let wSum = 0;
+  for (const k of EVO_TYPES) {
+    const w = Math.random() < 0.45 ? 0 : (0.3 + Math.random() * 1.4);
+    weights[k] = w; wSum += w;
+  }
+  if (wSum <= 0.01) {
+    const pick = EVO_TYPES[Math.floor(Math.random() * EVO_TYPES.length)];
+    weights[pick] = 1; wSum = 1;
+  }
+  const resists = {};
+  for (const k of EVO_TYPES) {
+    resists[k] = Number(Math.min(resCap, (weights[k] / wSum) * resBudget).toFixed(2));
+  }
+  return { hpMult, dmgMult, spdMult, atkRateMult, resists };
+}
 const CREATURE_MAX_WATER_DEPTH_M = 1.0;
 
 const CALM_RETURN_MULT = 0.75;
@@ -247,6 +277,9 @@ export class EntityManager {
   }
 
   getMonsterResists(monster) {
+    if (monster.biomeId === 'red_meadow' && monster.mutResists) {
+      return { ...monster.mutResists };
+    }
     const def = REGISTRY.get('monsters', monster.typeKey);
     const nat = BIOME_NATIVE_MIN_DEF[monster.biomeId] || { physical: 0, fire: 0, cold: 0, acid: 0, toxic: 0 };
     if (monster.hiveId) {
@@ -269,6 +302,7 @@ export class EntityManager {
       if (Math.hypot(x, y) < minDistOrigin) continue;
       if (world && world.isMountainBarrierAt?.(x, y, 2.5)) continue;
       if (world && world.isPointInAnyPond(x, y, 0.35)) continue;
+      if (world && (world.getElevationAt?.(x, y)?.isCliffWall || world.getWaterInfoAt?.(x, y)?.inLava)) continue;
       return { x, y };
     }
     return null;
@@ -298,21 +332,29 @@ export class EntityManager {
               const ty = Number((herdCenter.y + Math.sin(ang) * dist).toFixed(2));
               if (!world || (!world.isPointInAnyPond(tx, ty, 0.25) && !world.isMountainBarrierAt?.(tx, ty, 1.5))) { ax = tx; ay = ty; break; }
             }
-            const sizeMult = randBetween(0.80, 1.25);
+            const isRadAnimal = biomeId === 'red_meadow';
+            const aggMut = isRadAnimal && def.behavior !== 'predator' && Math.random() < 0.18;
+            const sizeMult = isRadAnimal && aggMut ? randBetween(0.95, 1.40) : randBetween(0.80, 1.25);
             const scale = Number(((def.baseScale || 1.0) * sizeMult).toFixed(2));
-            const maxHp = Math.max(5, Math.round(randBetween(def.hpRange[0], def.hpRange[1]) * sizeMult));
+            const [aHpM, aDmgM, aSpdM, aCdM] = isRadAnimal ? rollBalancedMultipliers(4) : [1, 1, 1, 1];
+            const maxHp = Math.max(5, Math.round(randBetween(def.hpRange[0], def.hpRange[1]) * sizeMult * aHpM));
             const baseAnSpd = randBetween(def.speedKmhRange[0], def.speedKmhRange[1]);
-            const anSpd = def.id === 'marsh_slug' ? baseAnSpd : Number(Math.min(30, Math.max(2.8, baseAnSpd * (0.75 + (sizeMult - 0.80) * 0.85))).toFixed(2));
+            const anSpdRaw = def.id === 'marsh_slug' ? baseAnSpd : baseAnSpd * (0.75 + (sizeMult - 0.80) * 0.85);
+            const anSpd = Number(Math.min(30, Math.max(2.6, anSpdRaw * aSpdM)).toFixed(2));
+            const anBehavior = aggMut ? 'predator' : (def.behavior || 'skittish');
+            const anAggro = aggMut ? Math.max(def.aggroRange || 0, 8.5) : (def.aggroRange || 0);
+            const anFlee = aggMut ? 0 : (def.fleeRange || 0);
+            const anDmg = Math.max(aggMut ? 4 : 1, Math.round(randBetween(def.damageRange[0], def.damageRange[1]) * sizeMult * aDmgM));
             this.animals.push({
-              id: `an_${animalSeq++}`, herdId, typeKey: def.id, name: def.name, icon: def.icon || def.id,
-              sizeMult, scale, vx: 0, vy: 0,
-              behavior: def.behavior || 'skittish', x: ax, y: ay, homeX: herdCenter.x, homeY: herdCenter.y, hp: maxHp, maxHp,
+              id: `an_${animalSeq++}`, herdId, typeKey: def.id, name: aggMut ? `${def.name}-мутант` : def.name, icon: def.icon || def.id,
+              sizeMult, scale, vx: 0, vy: 0, isRadMutant: isRadAnimal, isAggMutant: aggMut,
+              behavior: anBehavior, x: ax, y: ay, homeX: herdCenter.x, homeY: herdCenter.y, hp: maxHp, maxHp,
               speedKmh: anSpd,
-              damage: Math.max(1, Math.round(randBetween(def.damageRange[0], def.damageRange[1]) * sizeMult)),
-              aggroRange: def.aggroRange || 0, fleeRange: def.fleeRange || 0,
+              damage: anDmg,
+              aggroRange: anAggro, fleeRange: anFlee,
               fleeHpPct: randBetween(0.20, 0.25), lowHpFleeing: false,
               senseMult: randBetween(0.88, 1.12), sensePhase: randBetween(0, Math.PI * 2), senseFreq: randBetween(0.25, 0.55),
-              attackCd: def.attackCd || 1.15, attackTimer: 0, provokedTimer: 0, fleeTimer: 0,
+              attackCd: Number(Math.max(0.45, Math.min(2.6, (def.attackCd || 1.15) / aCdM)).toFixed(2)), attackTimer: 0, provokedTimer: 0, fleeTimer: 0,
               fleeOffsetRad: 0, fleeDirTimer: 0, wasFleeing: false, postFleeCooldown: 0,
               hitSlowPct: 0, hitSlowTimer: 0, retreating: false, envRetreatTimer: 0,
               wallSlideSign: Math.random() < 0.5 ? 1 : -1,
@@ -344,7 +386,7 @@ export class EntityManager {
     }
 
     const spawnTable = (biome?.monsterSpawns || []).filter(e => REGISTRY.has('monsters', e.typeKey));
-    const skipChance = biome?.isExtreme ? 0.45 : 0.78;
+    const skipChance = biomeId === 'red_meadow' ? 0.76 : (biome?.isExtreme ? 0.45 : 0.78);
     if (!spawnTable.length || Math.random() < skipChance) return;
     const countCfg = biome?.monsterChunkCount || { min: 1, max: 2, twoChance: 0.2 };
     const count = Math.random() < (countCfg.twoChance ?? 0.2) ? (countCfg.max ?? 2) : (countCfg.min ?? 1);
@@ -366,18 +408,28 @@ export class EntityManager {
     const def = REGISTRY.get('monsters', typeKey);
     if (!def) return null;
     const distOrigin = Math.hypot(x, y);
-    const sizeMult = distOrigin <= 250 ? randBetween(0.72, 0.90) : (Math.random() < 0.24 ? randBetween(1.22, 1.42) : randBetween(0.74, 1.22));
+    const isRad = biomeId === 'red_meadow';
+    const isAnomalous = isRad && Math.random() < 0.28;
+    const sizeMult = isAnomalous
+      ? randBetween(1.85, 2.20)
+      : (distOrigin <= 250 ? randBetween(0.72, 0.90) : (Math.random() < (isRad ? 0.35 : 0.24) ? randBetween(1.22, 1.42) : randBetween(0.74, 1.22)));
+    const mut = isRad ? rollRadMutation(isAnomalous) : null;
     const scale = Number(((def.baseScale || 1.0) * sizeMult).toFixed(2));
-    const indMaxHp = Math.max(5, Math.round(randBetween(def.hpRange[0], def.hpRange[1]) * sizeMult));
-    const isRangedRole = Boolean(def.rangedAttack || (hiveId && Math.random() < 0.42));
+    const indMaxHp = Math.max(5, Math.round(randBetween(def.hpRange[0], def.hpRange[1]) * sizeMult * (mut ? mut.hpMult : 1)));
+    const isRangedRole = Boolean(def.rangedAttack || ((hiveId || (isRad && Math.random() < 0.22)) && Math.random() < 0.42));
     const rangedStyle = typeKey === 'spitter' ? 'spit' : 'spine';
+    const baseName = isAnomalous ? `Аномальный ${def.name.toLowerCase()}` : (isRad ? `${def.name}-мутант` : def.name);
+    const rawSpeed = isAnomalous ? 17.5 : calcMonsterSpeedBySize(sizeMult);
+    const mobSpeed = Number(Math.max(3.0, Math.min(28.0, rawSpeed * (mut ? mut.spdMult : 1))).toFixed(2));
+    const mobAtkCd = Number(Math.max(0.45, Math.min(2.6, (def.attackCd || 1.2) / (mut ? mut.atkRateMult : 1))).toFixed(2));
     const m = {
       id: `m_${mobSeq++}`, typeKey: def.id,
-      name: isRangedRole && typeKey !== 'spitter' ? `${def.name}-шипострел` : def.name,
+      name: isRangedRole && typeKey !== 'spitter' ? `${baseName}-шипострел` : baseName,
       icon: def.icon || def.id, sizeMult, scale, biomeId, hiveId, x, y, homeX: x, homeY: y, vx: 0, vy: 0,
       hp: indMaxHp, maxHp: indMaxHp,
-      speedKmh: calcMonsterSpeedBySize(sizeMult),
-      damage: Math.max(1, Math.round(randBetween(def.damageRange[0], def.damageRange[1]) * sizeMult)),
+      speedKmh: mobSpeed,
+      damage: Math.max(1, Math.round(randBetween(def.damageRange[0], def.damageRange[1]) * sizeMult * (mut ? mut.dmgMult : 1))),
+      attackCd: mobAtkCd, isMutant: isRad, isAnomalous, mutResists: mut ? mut.resists : null,
       fleeHpPct: randBetween(0.20, 0.25), lowHpFleeing: false,
       senseMult: randBetween(0.88, 1.12), sensePhase: randBetween(0, Math.PI * 2), senseFreq: randBetween(0.25, 0.55),
       rangedAttack: isRangedRole, rangedStyle, rangedRange: rangedStyle === 'spit' ? 9.5 : 11.0,
@@ -406,7 +458,9 @@ export class EntityManager {
 
   getMonsterDefenseInspection(monster) {
     const resists = this.getMonsterResists(monster);
-    const known = monster.hiveId ? this.globalHiveEvo.knownTypes : this.getEvolution(monster.typeKey).knownTypes;
+    const known = monster.biomeId === 'red_meadow'
+      ? { physical: false, fire: false, cold: false, acid: false, toxic: false }
+      : (monster.hiveId ? this.globalHiveEvo.knownTypes : this.getEvolution(monster.typeKey).knownTypes);
     const maxDef = Math.max(resists.physical, resists.fire, resists.cold, resists.acid, resists.toxic);
     if (maxDef <= 0.1) return { hasDefense: false, tierLabel: 'нет защиты', badges: [] };
     const tierLabel = maxDef > 3.5 ? 'есть тяжёлая защита' : maxDef > 1.5 ? 'есть средняя защита' : 'есть лёгкая защита';
@@ -454,7 +508,7 @@ export class EntityManager {
   spawnCorpseForMonster(monster, currentGameHours = 0) {
     const def = REGISTRY.get('monsters', monster.typeKey);
     if (!def?.slimeYield) return null;
-    const slimeKg = randBetween(def.slimeYield[0], def.slimeYield[1]);
+    const slimeKg = Number((randBetween(def.slimeYield[0], def.slimeYield[1]) * (monster.isAnomalous ? 1.8 : 1.0)).toFixed(2));
     if (slimeKg <= 0.01) return null;
     const corpse = { id: `crp_${corpseSeq++}`, monsterName: monster.name, icon: monster.icon || monster.typeKey, scale: monster.scale || 1.0, x: Number((monster.x + 0.22).toFixed(2)), y: Number((monster.y + 0.18).toFixed(2)), slimeKg, createdHour: currentGameHours };
     this.corpses.push(corpse);
@@ -531,16 +585,18 @@ export class EntityManager {
     if (monster.hp <= 0) {
       const idx = this.monsters.indexOf(monster);
       if (idx !== -1) this.monsters.splice(idx, 1);
-      if (monster.hiveId) {
-        for (const k of EVO_TYPES) if (resists[k] > 0.25) this.globalHiveEvo.knownTypes[k] = true;
-        this.globalHiveEvo.pendingKills[damageType] = (this.globalHiveEvo.pendingKills[damageType] || 0) + 1;
-        this.globalHiveEvo.retreatTimer = 25;
-      } else {
-        const evo = this.getEvolution(monster.typeKey);
-        if (evo.armor > 0) evo.knownTypes.physical = true;
-        evo.pendingPhysicalKills += 1; evo.retreatTimer = 45;
+      if (monster.biomeId !== 'red_meadow') {
+        if (monster.hiveId) {
+          for (const k of EVO_TYPES) if (resists[k] > 0.25) this.globalHiveEvo.knownTypes[k] = true;
+          this.globalHiveEvo.pendingKills[damageType] = (this.globalHiveEvo.pendingKills[damageType] || 0) + 1;
+          this.globalHiveEvo.retreatTimer = 25;
+        } else {
+          const evo = this.getEvolution(monster.typeKey);
+          if (evo.armor > 0) evo.knownTypes.physical = true;
+          evo.pendingPhysicalKills += 1; evo.retreatTimer = 45;
+        }
       }
-      const dropped = this.rollLootTable(REGISTRY.get('monsters', monster.typeKey)?.loot);
+      const dropped = this.rollLootTable(REGISTRY.get('monsters', monster.typeKey)?.loot, monster.isAnomalous ? 1.8 : 1.0);
       if (dropped.length && onKillLoot) onKillLoot(monster, dropped);
       const corpse = this.spawnCorpseForMonster(monster, currentGameHours);
       onLog(`Убит ${monster.name}${dropped.length ? ` (${dropped.map(d => `${d.amount} ${CATALOG[d.id].unit} ${CATALOG[d.id].name}`).join(', ')})` : ''}${corpse ? ' — можно выкачать Слизь!' : ''}`);
@@ -576,6 +632,14 @@ export class EntityManager {
       if (world.constrainMovementByMountains) {
         const m = world.constrainMovementByMountains(ent.x, ent.y, rx, ry);
         rx = m.x; ry = m.y; if (m.hitBarrier) hitWater = true;
+      }
+      if (world.constrainMovementByCliffs) {
+        const cl = world.constrainMovementByCliffs(ent.x, ent.y, rx, ry);
+        rx = cl.x; ry = cl.y; if (cl.hitCliff) hitWater = true;
+      }
+      if (world.constrainMovementByObjects) {
+        const ob = world.constrainMovementByObjects(ent.x, ent.y, rx, ry, structures, 0.24, { allowShelters: false });
+        rx = ob.x; ry = ob.y; if (ob.hitObj) hitWater = true;
       }
     }
     ent.x = rx; ent.y = ry;
@@ -657,9 +721,8 @@ export class EntityManager {
       const amt = Number(Math.min(hive.bioStock, 0.45 * gameHours).toFixed(4));
       if (amt <= 0.0005) continue;
       hive.bioStock = Number(Math.max(0, hive.bioStock - amt).toFixed(3));
-      st.hopper = st.hopper || {};
-      st.hopper[hive.bioItemId] = Number(((st.hopper[hive.bioItemId] || 0) + amt).toFixed(3));
-      st.hopperKg = Number(Object.values(st.hopper).reduce((a, b) => a + b, 0).toFixed(2));
+      const putAmt = structures.putIntoMachineOutput ? structures.putIntoMachineOutput(st, hive.bioItemId, amt, 100) : amt;
+      if (putAmt <= 0.0001) { hive.bioStock = Number((hive.bioStock + amt).toFixed(3)); continue; }
       if (hive.bioStock <= 0.01) {
         const idx = this.hives.indexOf(hive);
         if (idx !== -1) this.hives.splice(idx, 1);
@@ -1077,7 +1140,7 @@ export class EntityManager {
         if (m.rangedAttack && dPl <= (m.rangedRange || 10) && dPl >= 3.2) {
           this.moveCreatureSmooth(m, 0, 0, spd, realDt, world, structures, null);
           if (m.attackTimer <= 0) {
-            m.attackTimer = (def.attackCd || 1.2) * 1.45;
+            m.attackTimer = (m.attackCd || def.attackCd || 1.2) * 1.45;
             const d = Math.max(0.01, dPl);
             m.lungeX = -((player.x - m.x) / d) * 0.08; m.lungeY = -((player.y - m.y) / d) * 0.08; m.lungeTimer = 0.14;
             this.fireEnemyProjectile(m, player);
@@ -1088,7 +1151,7 @@ export class EntityManager {
         } else {
           this.moveCreatureSmooth(m, 0, 0, spd, realDt, world, structures, null);
           if (m.attackTimer <= 0) {
-            m.attackTimer = def.attackCd;
+            m.attackTimer = m.attackCd || def.attackCd;
             const d = Math.max(0.01, dPl);
             m.lungeX = ((player.x - m.x) / d) * 0.22; m.lungeY = ((player.y - m.y) / d) * 0.22; m.lungeTimer = 0.20;
             onFloatText(player.x, player.y - 0.6, `-${player.takePhysicalDamage(m.damage || 5)} HP`, '#ff4d4f');

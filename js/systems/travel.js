@@ -9,8 +9,11 @@ function isChunkExplored(world, wx, wy) {
   return world.isFogRevealed ? world.isFogRevealed(wx, wy) : world.chunks.has(`${Math.floor(wx / CONFIG.CHUNK_SIZE_M)},${Math.floor(wy / CONFIG.CHUNK_SIZE_M)}`);
 }
 
+/* TRAVEL_CLIFF_PASS_V1 */
 function isPointDryOrThickIce(world, wx, wy) {
   if (world.isMountainBarrierAt?.(wx, wy)) return false;
+  const el = world.getElevationAt?.(wx, wy);
+  if (el?.isCliffWall) return false;
   const wInfo = world.getWaterInfoAt(wx, wy);
   if (wInfo.iceState === 'thin') return false;
   if (wInfo.inWater || wInfo.inLava) return false;
@@ -20,9 +23,16 @@ function isPointDryOrThickIce(world, wx, wy) {
 function isSegmentDryOrThickIce(world, ax, ay, bx, by) {
   const dist = Math.hypot(bx - ax, by - ay);
   const steps = Math.max(2, Math.ceil(dist / 0.8));
+  let prevEl = world.getElevationAt?.(ax, ay);
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
-    if (!isPointDryOrThickIce(world, ax + (bx - ax) * t, ay + (by - ay) * t)) return false;
+    const px = ax + (bx - ax) * t, py = ay + (by - ay) * t;
+    if (!isPointDryOrThickIce(world, px, py)) return false;
+    const curEl = world.getElevationAt?.(px, py);
+    if (prevEl && curEl && prevEl.level >= 0 && curEl.level >= 0 && prevEl.level !== curEl.level) {
+      if (!prevEl.isPass && !prevEl.isBlasted && !curEl.isPass && !curEl.isBlasted) return false;
+    }
+    prevEl = curEl;
   }
   return true;
 }
@@ -207,7 +217,7 @@ export function planFastTravel({ player, world, entities, time, marker }) {
     const o = inv.slots[`sensor-${i}`], d = o && CATALOG[o.id];
     if (d?.usesCharge && (o.chargeEu ?? 0) > 0) euDrainPerHr += (d.drainEuPerHr || 20);
   }
-  for (const eq of ['head', 'armor', 'outerwear']) {
+  for (const eq of ['head', 'mod-headlamp-1', 'armor', 'outerwear']) {
     const o = inv.slots[eq], d = o && CATALOG[o.id];
     if (d?.usesCharge && (o.chargeEu ?? 0) > 0 && (!d.isHeadlamp || o.active)) euDrainPerHr += (d.drainEuPerHr || 30);
   }

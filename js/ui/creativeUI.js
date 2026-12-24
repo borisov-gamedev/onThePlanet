@@ -1,7 +1,7 @@
 import { REGISTRY } from '../registry.js';
 import { CATALOG } from '../config.js';
-import { formatBytes } from '../research.js';
-import { getIcon } from '../icons.js';
+import { formatBytes } from '../systems/research.js';
+import { getIcon } from '../icons/index.js';
 
 const KITS = {
   start_t2: {
@@ -125,7 +125,11 @@ export class CreativeUI {
   toggle(force) {
     this.isOpen = force !== undefined ? force : !this.isOpen;
     this.overlay.classList.toggle('hidden', !this.isOpen);
-    if (this.isOpen) { this.syncHudBadge(); this.render(); }
+    if (this.isOpen) {
+      document.getElementById('inspect-tooltip')?.classList.add('hidden');
+      this.syncHudBadge();
+      this.render();
+    }
   }
 
   render() {
@@ -153,6 +157,7 @@ export class CreativeUI {
         <label class="rule-check"><input type="checkbox" data-k="instantBuild" ${s.instantBuild ? 'checked' : ''}/> Мгновенная постройка без ресурсов</label>
         <label class="rule-check"><input type="checkbox" data-k="showAllBuilds" ${s.showAllBuilds ? 'checked' : ''}/> Все постройки в меню (B)</label>
         <label class="rule-check"><input type="checkbox" data-k="instantCraft" ${s.instantCraft ? 'checked' : ''}/> Бесплатный мгновенный крафт</label>
+        <label class="rule-check"><input type="checkbox" data-k="freeResearch" ${s.freeResearch ? 'checked' : ''}/> Исследования без ресурсов (бесплатно)</label>
         <label class="rule-check"><input type="checkbox" data-k="noOverload" ${s.noOverload ? 'checked' : ''}/> Без перегруза (беск. вес)</label>
         <label class="rule-check"><input type="checkbox" data-k="infinitePower" ${s.infinitePower ? 'checked' : ''}/> Бесконечная энергия EU (сети + гаджеты)</label>
         <label class="rule-check"><input type="checkbox" data-k="mapTeleport" ${s.mapTeleport ? 'checked' : ''}/> Телепорт по карте M (Shift+ЛКМ / кнопка)</label>
@@ -302,11 +307,18 @@ export class CreativeUI {
       </div>
       <div class="subtext" style="margin-top:4px">Быстрый телепорт в глобальные и локальные биомы:</div>
       <div class="st-btn-row" id="cr-biome-tps"></div>
-      <div class="st-btn-row" style="margin-top:6px">
-        <button id="cr-fog-150">Открыть туман R=150м</button>
-        <button id="cr-fog-600">Открыть туман R=600м</button>
-        <button id="cr-fog-full" style="background:#0f766e">Вся высота (квадрат)</button>
-        <button id="cr-fog-rst" class="btn-danger">Сбросить туман</button>
+      <div class="input-row" style="margin-top:6px">
+        <span class="subtext">Туман R (м, до 20000):</span>
+        <input type="number" id="cr-fog-rad-in" min="50" max="20000" step="50" value="1500"/>
+        <button class="craft-btn" id="cr-fog-go" style="padding:5px 10px">Открыть</button>
+        <button id="cr-fog-rst" class="btn-danger" style="padding:5px 9px;border:none;border-radius:4px;cursor:pointer;font-size:11px;font-weight:700;color:#fff">Сброс</button>
+      </div>
+      <div class="st-btn-row" style="margin-top:4px">
+        <button data-fr="300">300 м</button>
+        <button data-fr="1000">1 км</button>
+        <button data-fr="3000">3 км</button>
+        <button data-fr="10000">10 км</button>
+        <button data-fr="20000">20 км</button>
       </div>`;
     tpCard.querySelector('#cr-tp-go').onclick = () => {
       this.h.onTeleport?.(Number(tpCard.querySelector('#cr-tp-x').value) || 0, Number(tpCard.querySelector('#cr-tp-y').value) || 0);
@@ -315,7 +327,8 @@ export class CreativeUI {
     const bBox = tpCard.querySelector('#cr-biome-tps');
     for (const [bId, lbl] of [
       ['meadow', 'Поляна (0,0)'], ['forest', 'Лес'], ['tundra', 'Тундра'], ['permafrost', 'Вечная мерзлота'],
-      ['north_mountains', 'Сев. горы'], ['jungle', 'Тропики'], ['desert', 'Пустыня'], ['south_mountains', 'Юж. горы'],
+      ['polar_wasteland', 'Ледяная пустошь (Сев.)'], ['highlands', 'Высокогорье'], ['snow_peaks', 'Снежные пики'],
+      ['jungle', 'Тропики'], ['desert', 'Пустыня'], ['magma_sea', 'Магмат. море (Юг)'],
       ['sea', 'Море'], ['magma_rifts', 'Магма (+800°C)'], ['cryo_crystals', 'Крио (-250°C)'],
       ['red_meadow', 'Рыжая поляна'], ['scorched_wasteland', 'Пустошь'], ['toxic_forest', 'Токсичный лес'],
       ['acid_swamp', 'Кислот. болото'], ['swamp', 'Болото'], ['rocky', 'Скалистость'],
@@ -324,10 +337,21 @@ export class CreativeUI {
       b.onclick = () => { this.h.onTeleportToBiome?.(bId); this.toggle(false); };
       bBox.appendChild(b);
     }
-    tpCard.querySelector('#cr-fog-150').onclick = () => this.h.onRevealFog?.(150);
-    tpCard.querySelector('#cr-fog-600').onclick = () => this.h.onRevealFog?.(600);
-    tpCard.querySelector('#cr-fog-full').onclick = () => this.h.onRevealFullMap?.();
-    tpCard.querySelector('#cr-fog-rst').onclick = () => this.h.onResetFog?.();
+    /* CR_FOG_BIND_FIXED_V1 */
+    const fogIn = tpCard.querySelector('#cr-fog-rad-in');
+    const fogGo = tpCard.querySelector('#cr-fog-go');
+    if (fogGo && fogIn) {
+      fogGo.onclick = () => {
+        const r = Math.max(50, Math.min(20000, Number(fogIn.value) || 1500));
+        fogIn.value = String(r);
+        this.h.onRevealFog?.(r);
+      };
+    }
+    tpCard.querySelectorAll('[data-fr]').forEach(b => {
+      b.onclick = () => { const r = Number(b.dataset.fr); if (fogIn) fogIn.value = String(r); this.h.onRevealFog?.(r); };
+    });
+    const fogRst = tpCard.querySelector('#cr-fog-rst');
+    if (fogRst) fogRst.onclick = () => this.h.onResetFog?.();
     body.appendChild(tpCard);
 
     const wCard = document.createElement('div'); wCard.className = 'st-card';

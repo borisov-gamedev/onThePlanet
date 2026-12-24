@@ -190,8 +190,9 @@
   background: rgba(20, 24, 27, 0.88); border: 1.5px solid #47585c; border-radius: 4px;
   padding: 3px 7px; pointer-events: auto; font-family: monospace;
 }
-#hotbar-weight-track { flex: 1; height: 6px; background: #101417; border-radius: 3px; overflow: hidden; }
+#hotbar-weight-track { flex: 1; height: 7px; background: #101417; border-radius: 3px; overflow: hidden; display: flex; gap: 1px; }
 #hotbar-weight-fill { height: 100%; width: 0%; background: #e2e8f0; border-radius: 3px; transition: width 0.15s ease, background-color 0.15s ease; }
+.wbar-seg { display: block; height: 100%; min-width: 3px; transition: width 0.15s ease; }
 #hotbar-weight-lbl { font-size: 9.5px; font-weight: 700; color: #cbd5e1; white-space: nowrap; }
 
 #hotbar { display: flex; gap: 6px; }
@@ -256,3 +257,28 @@
   padding: 8px 10px; font-size: 12px; line-height: 1.42; color: #cbd5e1;
 }
 .debuff-info-block b { color: #f1f5f9; }
+
+/* CRYOFALL_HOTBAR_STYLE_V1 */
+.hotbar-slot {
+  width: 56px; height: 56px; border-radius: 4px;
+  background: linear-gradient(180deg, rgba(24, 34, 43, 0.94) 0%, rgba(14, 20, 26, 0.96) 100%);
+  border: 1.5px solid #354a5a;
+  box-shadow: inset 0 1px 0 rgba(165, 215, 238, 0.10), 0 3px 8px rgba(0, 0, 0, 0.48);
+  transition: border-color 0.1s, box-shadow 0.1s, transform 0.08s;
+}
+.hotbar-slot:hover { border-color: #56cfe1; }
+.hotbar-slot.active {
+  border-color: #38bdf8;
+  background: linear-gradient(180deg, rgba(28, 56, 74, 0.96) 0%, rgba(16, 33, 45, 0.98) 100%);
+  box-shadow: inset 0 0 12px rgba(56, 189, 248, 0.30), inset 0 -2px 0 #2dd4bf, 0 0 10px rgba(56, 189, 248, 0.35);
+}
+.hotbar-slot svg { width: 33px; height: 33px; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.72)); }
+.hotbar-key {
+  top: 2px; left: 3px; font-size: 9.5px; font-weight: 700; color: #9ec0d1;
+  background: rgba(9, 14, 19, 0.72); padding: 0 3px; border-radius: 2px;
+}
+.hotbar-badge {
+  bottom: 2px; right: 2px; font-size: 8.5px; font-weight: 700; color: #e6f4f8;
+  background: rgba(9, 14, 19, 0.86); border: 1px solid rgba(72, 106, 128, 0.45);
+  padding: 0 3px; border-radius: 2px;
+}

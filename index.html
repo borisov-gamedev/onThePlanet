@@ -183,10 +183,16 @@
     <div id="modal-inventory" class="modal hidden">
       <div class="inventory-window">
         <div class="weight-section">
-          <span class="weight-header">Общий вес</span>
-          <div class="weight-bar-bg"><div class="weight-bar-fill" id="weight-bar"></div></div>
-          <span class="weight-text-display" id="weight-text">0.0 / 15.0 кг</span>
-          <span class="weight-speed-display" id="weight-speed">6.0 км/ч</span>
+          <span class="weight-header">Вес</span>
+          <div class="weight-bar-bg" id="weight-bar-bg"><div class="weight-bar-segments" id="weight-bar"></div></div>
+          <span class="weight-text-display" id="weight-text">0.0 / 15 кг</span>
+          <div class="right-panel-tabs" id="right-panel-tabs">
+            <button type="button" class="rpanel-tab" id="tab-modules" data-tab="modules">Модули</button>
+            <button type="button" class="rpanel-tab active" id="tab-primary" data-tab="primary">Крафт</button>
+            <button type="button" class="rpanel-tab" id="tab-nearby" data-tab="nearby">
+              Поблизости <span class="tab-badge hidden" id="nearby-count-badge">0</span>
+            </button>
+          </div>
           <button id="btn-close-inv" class="close-btn">✕</button>
         </div>
 
@@ -249,30 +255,26 @@
               </div>
 
               <div class="grid-panel">
+                <div class="inv-cat-tabs" id="inv-cat-tabs"></div>
                 <div class="grid-header-row">
-                  <span class="grid-header-title">Инвентарь</span>
-                  <button id="btn-sort-mass" class="sort-btn" title="Объединить стаки и отсортировать по убыванию массы">Сорт: по массе</button>
-                  <button id="btn-sort-type" class="sort-btn" title="Сначала ресурсы по массе, затем предметы по массе">Сорт: ресурс / предмет</button>
+                  <span class="inv-cat-weight" id="inv-cat-weight"></span>
+                  <button id="btn-sort-mass" class="sort-btn" title="Объединить стаки и отсортировать по убыванию массы">Масса</button>
                 </div>
                 <div class="inventory-grid" id="inventory-grid"></div>
               </div>
             </div>
 
             <div class="belt-section">
-              <div class="belt-title">Пояс:</div>
               <div class="belt-slots" id="belt-slots"></div>
             </div>
           </div>
 
-          <div class="crafting-panel">
-            <div class="right-panel-tabs" id="right-panel-tabs">
-              <button type="button" class="rpanel-tab active" id="tab-primary" data-tab="primary">Крафт</button>
-              <button type="button" class="rpanel-tab" id="tab-nearby" data-tab="nearby">
-                Поблизости <span class="tab-badge hidden" id="nearby-count-badge">0</span>
-              </button>
+          <div class="inv-right-col">
+            <div class="crafting-panel">
+              <div class="panel-title hidden" id="right-panel-title">Крафт</div>
+              <div class="craft-cat-tabs" id="craft-cat-tabs"></div>
+              <div class="recipe-grid" id="recipe-list"></div>
             </div>
-            <div class="panel-title hidden" id="right-panel-title">Крафт</div>
-            <div class="recipe-grid" id="recipe-list"></div>
           </div>
         </div>
       </div>

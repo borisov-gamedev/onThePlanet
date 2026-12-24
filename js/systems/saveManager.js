@@ -144,7 +144,9 @@ export class SaveManager {
         mapMarkers: deepClone(world.mapMarkers),
         fogCells: world.fogCells ? [...world.fogCells] : [],
         fogRevealedRects: deepClone(world.fogRevealedRects || []),
+        fogRevealedCircles: deepClone(world.fogRevealedCircles || []),
         seaPonds: deepClone(world.seaPonds ? [...world.seaPonds.entries()] : []),
+        blastedCliffs: deepClone(world.blastedCliffs || []),
       },
       structures: {
         structures: deepClone(structures.structures),
@@ -162,6 +164,7 @@ export class SaveManager {
       },
       vehicles: { mountedId: vehicles.mountedId },
       gameStats: deepClone(gameStats),
+      creative: systems.creativeState ? deepClone(systems.creativeState) : null,
     };
 
     try {
@@ -201,6 +204,7 @@ export class SaveManager {
 
     // Инвентарь и игрок
     inventory.slots = deepClone(snap.inventory?.slots || {});
+    inventory.migrateLegacySlots?.();
     player.resetState(snap.player?.x || 0, snap.player?.y || 0);
     Object.assign(player, deepClone(snap.player || {}));
     inventory.implantCarryBonusKg = snap.inventory?.implantCarryBonusKg || player.getImplantBonuses().carryBonusKg || 0;
@@ -223,14 +227,17 @@ export class SaveManager {
     world.mapMarkers = deepClone(snap.world?.mapMarkers || []);
     world.fogCells = new Set(snap.world?.fogCells || []);
     world.fogRevealedRects = deepClone(snap.world?.fogRevealedRects || []);
-    if (!world.fogCells.size && !world.fogRevealedRects.length && world.chunks.size) world.seedFogFromExploredChunks?.();
+    world.fogRevealedCircles = deepClone(snap.world?.fogRevealedCircles || []);
+    if (!world.fogCells.size && !world.fogRevealedRects.length && !world.fogRevealedCircles.length && world.chunks.size) world.seedFogFromExploredChunks?.();
     world.seaPonds = new Map(deepClone(snap.world?.seaPonds || []));
+    world.blastedCliffs = deepClone(snap.world?.blastedCliffs || []);
     world.bumpIds?.();
 
     // Структуры, тоннели, кабели, логистика
-    structures.structures = deepClone(snap.structures?.structures || []);
+    structures.structures = deepClone(snap.structures?.structures || []).filter(s => s && s.kind !== 'stone_windbreak');
     structures.tunnels = deepClone(snap.structures?.tunnels || []);
     structures.bumpIds?.();
+    structures.migrateAllMachineSlots?.();
 
     powerGrid.cables = deepClone(snap.powerGrid?.cables || []);
     powerGrid.bumpIds?.();

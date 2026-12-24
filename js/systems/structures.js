@@ -1,161 +1,76 @@
-import { REGISTRY } from '../registry.js';
 import { CONFIG, CATALOG, RECIPES } from '../config.js';
-import { STRUCTURE_DEFS, BARREL_FUNNEL_UPGRADE } from '../data/structures.js';
-import { advanceItemSpoilage, mergeStackSpoil } from './inventory.js';
-import { CPU_SPECS, COOLING_UPGRADES } from './research.js';
+import { STRUCTURE_DEFS, BARREL_FUNNEL_UPGRADE, BARREL_FILTER_UPGRADE } from '../data/structures.js';
+import { STRUCT_IDS, parseTailNum } from './structures/shared.js';
+import {
+  DOME_RADIUS_PRESETS, clampDomeRadius, isDomeKind, getDomeAreaStats,
+  getDomeTerminalPos, getSocketWorldPos, getWallModuleWorldPos, getDomeUpgradeDef,
+  AIRLOCK_UPGRADES, syncDomeDoors, getDomeDoorWorldPos, domeMethods,
+} from './structures/dome.js';
+import { cookingMethods } from './structures/cooking.js';
+import { getWaterTankMaxLiters, getBarrelUpgradeDef, industryMethods } from './structures/industry.js';
+import { computeMethods } from './structures/compute.js';
+import { baseNetworkMethods } from './structures/baseNetwork.js';
 
-export { STRUCTURE_DEFS, BARREL_FUNNEL_UPGRADE };
-
-let structSeq = 1;
-let socketSeq = 1;
-let tunnelSeq = 1;
-let wallModSeq = 1;
-const parseTailNum = (id) => { const m = /_(\d+)$/.exec(String(id || '')); return m ? Number(m[1]) : 0; };
-
-export const DOME_RADIUS_PRESETS = [
-  { r: 3.0, label: 'Малый (R = 3.0 м)', scale: 1.0 },
-  { r: 5.0, label: 'Средний (R = 5.0 м)', scale: 2.78 },
-  { r: 7.0, label: 'Большой (R = 7.0 м)', scale: 5.44 },
-];
-
-export function getWaterTankMaxLiters(st) {
-  if (!st) return 25;
-  const def = STRUCTURE_DEFS[st.kind];
-  if (def?.maxWaterL) return def.maxWaterL;
-  if (st.kind === 'dome') return CONFIG.WATER.DOME_TANK_MAX_L || 200;
-  if (st.kind === 'wooden_barrel') return 25;
-  if (st.kind === 'metal_cistern') return 250;
-  return 100;
-}
-
-export function clampDomeRadius(r) {
-  const D = CONFIG.DOME || { MIN_RADIUS_M: 3.0, MAX_RADIUS_M: 8.0, RADIUS_STEP_M: 0.2, DEFAULT_RADIUS_M: 4.0 };
-  const clamped = Math.max(D.MIN_RADIUS_M, Math.min(D.MAX_RADIUS_M, Number.isFinite(Number(r)) ? Number(r) : D.DEFAULT_RADIUS_M));
-  const snapped = Math.round((clamped - D.MIN_RADIUS_M) / D.RADIUS_STEP_M) * D.RADIUS_STEP_M + D.MIN_RADIUS_M;
-  return Number(Math.max(D.MIN_RADIUS_M, Math.min(D.MAX_RADIUS_M, snapped)).toFixed(1));
-}
-
-export const isDomeKind = (kind) => kind === 'dome' || kind === 'composite_dome';
-
-export function getDomeAreaStats(radius, kind = 'dome') {
-  const r = clampDomeRadius(radius), baseR = CONFIG.DOME?.BASE_AREA_RADIUS_M || 3.0;
-  const areaScale = (r * r) / (baseR * baseR), domeDef = REGISTRY.get('structures', isDomeKind(kind) ? kind : 'dome');
-  const steps = (domeDef?.steps || []).map(s => {
-    const def = CATALOG[s.id], disc = def && (def.unit === 'шт' || def.unit === 'м');
-    return { id: s.id, amount: disc ? Math.max(1, Math.round(s.amount * areaScale)) : Number(Math.max(0.1, s.amount * areaScale).toFixed(1)) };
-  });
-  return { radius: r, area: Number((Math.PI * r * r).toFixed(1)), areaScale: Number(areaScale.toFixed(3)), steps, buildMinutes: Math.max(20, Math.round((domeDef?.buildMinutes || 65) * areaScale)) };
-}
-
-export const getDomeTerminalPos = (dome) => ({ x: dome.x, y: dome.y - Math.max(0.6, dome.radius - 0.55) });
-export const getSocketWorldPos = (dome, socket) => ({ x: dome.x + Math.cos(socket.angle) * dome.radius, y: dome.y + Math.sin(socket.angle) * dome.radius });
-export const getWallModuleWorldPos = (dome, mod) => ({ x: dome.x + Math.cos(mod.angle) * dome.radius, y: dome.y + Math.sin(mod.angle) * dome.radius });
-
-export function getBarrelUpgradeDef(barrel, key = 'funnel') {
-  if (key !== 'funnel') return null;
-  return { key: 'funnel', name: 'Воронка', iconKey: 's_barrel_funnel', minutes: BARREL_FUNNEL_UPGRADE.minutes, available: !barrel.hasFunnel, removable: Boolean(barrel.hasFunnel), ingredients: BARREL_FUNNEL_UPGRADE.ingredients, desc: 'Автоматически собирает дождевую воду во время осадков (грязную — требует кипячения или очистки).' };
-}
-
-export function getDomeUpgradeDef(dome, upgradeKey) {
-  const key = upgradeKey === 'wall_wiring' ? 'add_socket' : upgradeKey;
-  const D = CONFIG.DOME || { MAX_ENTRANCES: 4, MAX_SOCKETS: 8, MAX_WALL_MODULES: 6 }, maxSolar = Math.max(2, Math.floor(dome.radius));
-  const sc = dome.sockets?.length || 0, ec = dome.entrances?.length || 1, wm = dome.wallModules || [];
-  const mc = wm.length, maxWm = D.MAX_WALL_MODULES || 6;
-  const defs = {
-    add_socket:      { key: 'add_socket',      name: 'Розетка в стену',    iconKey: 'dome_socket',      minutes: 12, available: sc < D.MAX_SOCKETS, removable: sc > 0, ingredients: { copper_ingot: 0.5, iron_ingot: 0.4, cable: 2 }, desc: `Проходная розетка (${sc}/${D.MAX_SOCKETS}).` },
-    add_entrance:    { key: 'add_entrance',    name: 'Вход-шлюз',          iconKey: 's_dome',           minutes: 25, available: ec < D.MAX_ENTRANCES, removable: ec > 1, ingredients: { iron_ingot: 2.0, stone: 1.5 }, desc: `Доп. дверь в стене (${ec}/${D.MAX_ENTRANCES}).` },
-    roof_solar:      { key: 'roof_solar',      name: 'Солн. панель крыши', iconKey: 's_solar',          minutes: 25, available: (dome.roofSolarCount || 0) < maxSolar, removable: (dome.roofSolarCount || 0) > 0, ingredients: { copper_ingot: 1.5, iron_ingot: 1.0, cable: 3 }, desc: `+${CONFIG.ENERGY.ROOF_SOLAR_MAX_EU} EU/с днём (${dome.roofSolarCount || 0}/${maxSolar}).` },
-    roof_funnel:     { key: 'roof_funnel',     name: 'Воронка крыши',      iconKey: 's_barrel_funnel',  minutes: 30, available: !dome.hasRoofFunnel, removable: Boolean(dome.hasRoofFunnel), ingredients: { iron_ingot: 1.5, wood: 4.0, fiber_rope: 3 }, desc: 'Сбор дождевой воды в бак 200 л.' },
-    ventilation:     { key: 'ventilation',     name: 'Вентиляция',         iconKey: 'air_filter',       minutes: 25, available: !dome.hasVentilation, removable: Boolean(dome.hasVentilation), ingredients: { iron_ingot: 2.0, copper_ingot: 0.8 }, desc: `Вентиляция (${CONFIG.ENERGY.DOME_VENT_EU} EU/с) под сменный фильтр.` },
-    air_conditioner: { key: 'air_conditioner', name: 'Кондиционер',        iconKey: 's_air_conditioner',minutes: 25, blueprintId: 'bp_dome_hvac', available: mc < maxWm, removable: wm.some(m => m.kind === 'air_conditioner'), ingredients: { iron_ingot: 2.5, copper_ingot: 1.5, cable: 3 }, desc: 'Настенный модуль (охлаждение/обогрев). С хладагентом — околонулевое потребление EU (0.5 EU/с)! Без хладагента расход EU зависит от площади базы.' },
-    wall_stove:      { key: 'wall_stove',      name: 'Буржуйка',           iconKey: 's_wall_stove',     minutes: 25, blueprintId: 'bp_dome_hvac', available: mc < maxWm, removable: wm.some(m => m.kind === 'wall_stove'), ingredients: { iron_ingot: 3.0, stone: 2.0, clay: 1.5 }, desc: 'Встраиваемая печка на стене (0 EU): греет помещение за счёт дров, щепок, угля или топлива.' },
-    heat_generator:  { key: 'heat_generator',  name: 'Теплогенератор',     iconKey: 's_heat_generator', minutes: 30, blueprintId: 'bp_dome_hvac', available: mc < maxWm, removable: wm.some(m => m.kind === 'heat_generator'), ingredients: { iron_ingot: 4.0, copper_ingot: 1.8, cable: 2 }, desc: 'Мощный настенный обогреватель (0 EU): работает на топливе, биотопливе, угле и дровах (расход ×0.55 от буржуйки).' },
-  };
-  return defs[key] || null;
-}
-
-function angleDiff(a, b) { let d = Math.abs(a - b) % (Math.PI * 2); return d > Math.PI ? Math.PI * 2 - d : d; }
-
+export {
+  STRUCTURE_DEFS, BARREL_FUNNEL_UPGRADE,
+  DOME_RADIUS_PRESETS, clampDomeRadius, isDomeKind, getDomeAreaStats,
+  getDomeTerminalPos, getSocketWorldPos, getWallModuleWorldPos, getDomeUpgradeDef,
+  AIRLOCK_UPGRADES, syncDomeDoors, getDomeDoorWorldPos,
+  getWaterTankMaxLiters, getBarrelUpgradeDef,
+};
 export class StructureManager {
+  bumpIds() {
+    let maxSt = STRUCT_IDS.struct, maxSk = STRUCT_IDS.socket, maxTun = STRUCT_IDS.tunnel;
+    for (const s of this.structures) {
+      maxSt = Math.max(maxSt, parseTailNum(s.id));
+      for (const sk of (s.sockets || [])) maxSk = Math.max(maxSk, parseTailNum(sk.id));
+      for (const wm of (s.wallModules || [])) STRUCT_IDS.wallMod = Math.max(STRUCT_IDS.wallMod, parseTailNum(wm.id) + 1);
+    }
+    for (const t of this.tunnels) maxTun = Math.max(maxTun, parseTailNum(t.id));
+    STRUCT_IDS.struct = Math.max(STRUCT_IDS.struct, maxSt + 1);
+    STRUCT_IDS.socket = Math.max(STRUCT_IDS.socket, maxSk + 1);
+    STRUCT_IDS.tunnel = Math.max(STRUCT_IDS.tunnel, maxTun + 1);
+  }
+
   constructor() {
     this.structures = [];
     this.tunnels = [];
   }
 
-  bumpIds() {
-    let maxSt = structSeq, maxSk = socketSeq, maxTun = tunnelSeq;
-    for (const s of this.structures) {
-      maxSt = Math.max(maxSt, parseTailNum(s.id));
-      for (const sk of (s.sockets || [])) maxSk = Math.max(maxSk, parseTailNum(sk.id));
-      for (const wm of (s.wallModules || [])) wallModSeq = Math.max(wallModSeq, parseTailNum(wm.id) + 1);
-    }
-    for (const t of this.tunnels) maxTun = Math.max(maxTun, parseTailNum(t.id));
-    structSeq = Math.max(structSeq, maxSt + 1);
-    socketSeq = Math.max(socketSeq, maxSk + 1);
-    tunnelSeq = Math.max(tunnelSeq, maxTun + 1);
-  }
-
   getStepsFor(st) { return st.customSteps || STRUCTURE_DEFS[st.kind]?.steps || []; }
+
   getBuildMinutesFor(st) { return st.customBuildMinutes || STRUCTURE_DEFS[st.kind]?.buildMinutes || 10; }
-
-  canLightFireAt(x, y, skyInfo, windInfo, world) {
-    const rainLvl = skyInfo?.rainLevel || 0;
-    if (rainLvl <= 0 || this.getDomeContaining(x, y)) return { ok: true };
-    for (const s of this.structures) if (s.built && STRUCTURE_DEFS[s.kind]?.isCanopy && Math.hypot(x - s.x, y - s.y) <= (STRUCTURE_DEFS[s.kind].shelterRadius || s.radius + 0.2)) return { ok: true };
-    if (world?.getTreeShelterAt?.(x, y).underBigTree) {
-      return (rainLvl >= 3 || (windInfo?.level || 0) >= 4)
-        ? { ok: false, reason: 'В ливень или бурю костёр нельзя разжечь даже под большим деревом!' }
-        : { ok: true };
-    }
-    return { ok: false, reason: 'В дождь нельзя разжечь костёр без навеса или большого дерева!' };
-  }
-
-  computeShorePlacement(x, y, world) {
-    if (!world?.ponds?.length || world.getWaterInfoAt(x, y).inWater) return null;
-    let best = null, bestEdgeDist = Infinity;
-    for (const p of world.ponds) {
-      if (p.waterQuality === 'lava') continue;
-      if (Math.hypot(x - p.x, y - p.y) > p.radius + 3.0) continue;
-      if (p.polygon?.length >= 3) {
-        for (let i = 0; i < p.polygon.length; i++) {
-          const a = p.polygon[i], b = p.polygon[(i + 1) % p.polygon.length];
-          const ax = p.x + a.x, ay = p.y + a.y, bx = p.x + b.x, by = p.y + b.y;
-          const ex = bx - ax, ey = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
-          const cx = ax + ex * t, cy = ay + ey * t, d = Math.hypot(x - cx, y - cy);
-          if (d < bestEdgeDist) { bestEdgeDist = d; best = { pond: p, dist: d, rotationDeg: Math.round((Math.atan2(cy - y, cx - x) * 180) / Math.PI), waterQuality: p.waterQuality || 'dirty' }; }
-        }
-      } else {
-        const d = Math.max(0, Math.hypot(x - p.x, y - p.y) - p.radius);
-        if (d < bestEdgeDist) { bestEdgeDist = d; best = { pond: p, dist: d, rotationDeg: Math.round((Math.atan2(p.y - y, p.x - x) * 180) / Math.PI), waterQuality: p.waterQuality || 'dirty' }; }
-      }
-    }
-    const seaShore = world.computeSeaShoreAt?.(x, y);
-    if (seaShore && seaShore.dist < bestEdgeDist) { bestEdgeDist = seaShore.dist; best = seaShore; }
-    return best && best.dist <= 2.2 ? best : null;
-  }
-
-  findOilPoolAt(x, y, world) {
-    if (!world) return null;
-    for (const n of world.getVisibleNodes(x, y, 4, 4)) if (n.kind === 'oil_pool' && Math.hypot(n.x - x, n.y - y) <= 1.8) return n;
-    return null;
-  }
 
   canPlaceAt(kind, x, y, world = null, radiusOverride = null) {
     const def = STRUCTURE_DEFS[kind];
     if (!def) return false;
     const rad = isDomeKind(kind) ? clampDomeRadius(radiusOverride ?? CONFIG.DOME?.DEFAULT_RADIUS_M ?? def.radius) : (radiusOverride || def.radius);
+    /* TIGHT_SPACING_V1 */
     for (const s of this.structures) {
       const sDef = STRUCTURE_DEFS[s.kind], d = Math.hypot(s.x - x, s.y - y);
-      if (isDomeKind(kind) && isDomeKind(s.kind)) { if (d < s.radius + rad + 0.8) return false; }
-      else if (!isDomeKind(kind) && isDomeKind(s.kind)) { if (!(s.built && d + rad + 0.35 <= s.radius) && d < s.radius + rad + 0.35) return false; }
-      else if (isDomeKind(kind) && !isDomeKind(s.kind)) { if (Math.abs(d - rad) < s.radius + 0.4) return false; }
+      if (isDomeKind(kind) && isDomeKind(s.kind)) { if (d < s.radius + rad + 0.16) return false; }
+      else if (!isDomeKind(kind) && isDomeKind(s.kind)) { if (!(s.built && d + rad * 0.86 <= s.radius - 0.06) && d < s.radius + rad * 0.86 + 0.05) return false; }
+      else if (isDomeKind(kind) && !isDomeKind(s.kind)) { if (Math.abs(d - rad) < s.radius * 0.86 + 0.06) return false; }
       else if ((sDef?.isCanopy && s.built && (kind === 'campfire' || kind === 'sleeping_bag')) || (def.isCanopy && s.built && (s.kind === 'campfire' || s.kind === 'sleeping_bag'))) continue;
-      else if (d < s.radius + rad + 0.3) return false;
+      else if (d < (s.radius + rad) * 0.82 + 0.02) return false;
     }
     if (world) {
       if (world.isMountainBarrierAt?.(x, y, Math.max(0.5, rad))) return false;
+      /* STRUCT_CLIFF_CHECK_V1 */
       const wChk = world.getWaterInfoAt?.(x, y);
       if (wChk?.inWater || wChk?.inLava) return false;
+      const cEl = world.getElevationAt?.(x, y);
+      if (cEl && (cEl.level < 0 || cEl.isCliffWall)) return false;
+      if (cEl && rad >= 0.65) {
+        const edgeR = Math.min(rad * 0.85, 3.6);
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          const eEl = world.getElevationAt?.(x + Math.cos(a) * edgeR, y + Math.sin(a) * edgeR);
+          if (!eEl) continue;
+          if (eEl.isCliffWall || eEl.level < 0) return false;
+          if (eEl.level !== cEl.level && !eEl.isPass && !eEl.isBlasted && !cEl.isPass && !cEl.isBlasted) return false;
+        }
+      }
       for (const n of world.getVisibleNodes(x, y, rad + 4, rad + 4)) {
         if (n.kind === 'thick_tree') {
           const d = Math.hypot(n.x - x, n.y - y);
@@ -174,14 +89,15 @@ export class StructureManager {
     const E = CONFIG.ENERGY;
     const steps = domeStats ? domeStats.steps : (def.steps || []);
     return {
-      id: `st_${structSeq++}`, kind, name: def.name, x, y, radius: domeStats ? domeStats.radius : def.radius,
+      id: `st_${STRUCT_IDS.struct++}`, kind, name: def.name, x, y, radius: domeStats ? domeStats.radius : def.radius,
       rotationDeg: (def.rotatable || def.requiresShore) ? (Number(options.rotationDeg || 0) % 360) : 0,
       customSteps: domeStats ? domeStats.steps : null, customBuildMinutes: domeStats ? domeStats.buildMinutes : null,
       built: instantBuilt, stepIndex: 0, stepDelivered: 0,
       stepDeliveries: steps.map(s => (instantBuilt ? s.amount : 0)),
-      invested: [], slots: {},
+      invested: [], slots: kind === 'survival_pod' ? { coolant: { id: 'coolant', amount: 2.0 } } : {},
+      _slotsMigrated: true,
       fuelKg: 0, fuelType: 'wood', lit: false, enabled: true, running: false, cookProgressMin: 0, smeltProgressMin: 0,
-      waterLiters: 0, waterType: 'none', hasFunnel: false, sourceWaterType: options.sourceWaterType || 'dirty',
+      waterLiters: 0, waterType: 'none', hasFunnel: false, barrelOpen: false, hasBarrelFilter: false, barrelFilterLitersLeft: 0, sourceWaterType: options.sourceWaterType || 'dirty',
       inputWaterLiters: 0, inputWaterType: 'none', oilLiters: 0, fuelLiters: 0,
       exportToPipe: false, exportToConveyor: false, reagentKg: 0,
       coolantKg: kind === 'survival_pod' ? 2.0 : 0, podEnergyEu: kind === 'survival_pod' ? 1500 : 0,
@@ -194,12 +110,13 @@ export class StructureManager {
       working: false, stopReason: '', ruleOnlySolar: false, ruleMinBatPct: 0, ruleStopAtKg: 0,
       ruleOffWhenSolarEnough: true, ruleSmartBattery: true,
       wearPct: 0, droneModules: [], crystalHoursLeft: 0, magmaHoursLeft: 0,
+      uraniumOreKg: 0, enrichedUraniumKg: 0, reactorTempC: 25,
       targetPadId: null, cargoFlightTimerSec: 0, cargoInFlight: null, autoPauseReason: '',
       bioTargetId: null, bioProgressPct: 0, bioFeedKg: 0, bioFailHours: 0, bioReadyLoot: null,
       cpuType: null, cpuCount: 0, coolingLevel: 'air', hasWaterCooling: false, hasCryoCooling: false,
       computeMetrics: null, activeAutoResearchId: null, autoByteAcc: 0,
       capsuleFluidLiters: 0, capsuleFluidType: 'none',
-      beaconChargeEu: 0, beaconReady: false, dismantleState: null,
+      beaconChargeEu: 0, beaconReady: false, landingSide: 's', dismantleState: null,
       biomeName: world?.getBiomeAtWorldPos ? world.getBiomeAtWorldPos(x, y).name : 'Поляна',
     };
   }
@@ -239,477 +156,216 @@ export class StructureManager {
 
   findById(id) { return this.structures.find(s => s.id === id) || null; }
 
-  findSocketById(socketId) {
-    for (const s of this.structures) if (isDomeKind(s.kind) && s.built) { const sk = (s.sockets || []).find(x => x.id === socketId); if (sk) return { dome: s, socket: sk }; }
-    return null;
+  /* MACHINE_SLOTS_SYNC_V1 */
+  getMachineOutSlotCount(kind) {
+    if (kind === 'deep_drill') return 9;
+    if (kind === 'auto_drill') return 6;
+    if (kind === 'bio_extractor') return 4;
+    if (['water_purifier', 'oil_refinery', 'pumpjack', 'hydroponic_box', 'bio_container', 'crystal_chamber'].includes(kind)) return 2;
+    return 0;
   }
 
-  findWallModuleById(modId) {
-    for (const s of this.structures) if (isDomeKind(s.kind) && s.built) { const wm = (s.wallModules || []).find(x => x.id === modId); if (wm) return { dome: s, module: wm }; }
-    return null;
-  }
-
-  getDomeModuleClimateInfo(dome, ambientTemp = 20) {
-    const mods = dome?.wallModules || [];
-    const baseR = CONFIG.DOME?.BASE_AREA_RADIUS_M || 3.0;
-    const areaScale = (dome.radius * dome.radius) / (baseR * baseR);
-    const insulMult = dome.kind === 'composite_dome' ? 0.25 : 1.0;
-    let acDemandEu = 0, hasActiveCooler = false, hasActiveHeater = false, targetTemp = dome.targetTemp ?? 21;
-    for (const m of mods) {
-      m.activeNow = false; m.demandEu = 0;
-      const tT = m.targetTemp ?? targetTemp;
-      if (m.kind === 'air_conditioner' && m.enabled !== false) {
-        const mode = m.mode || 'auto';
-        const dT = tT - ambientTemp;
-        const wantCool = (mode === 'auto' || mode === 'cool') && dT < -0.2;
-        const wantHeat = (mode === 'auto' || mode === 'heat') && dT > 0.2;
-        if (wantCool || wantHeat) {
-          const hasCoolant = (m.coolantKg || 0) > 0.01;
-          m.demandEu = hasCoolant ? 0.5 : Number((0.65 * areaScale * Math.abs(dT) * 1.4 * insulMult).toFixed(1));
-          acDemandEu += m.demandEu;
-          if (dome.powered) {
-            m.activeNow = true;
-            if (wantCool) hasActiveCooler = true;
-            if (wantHeat) hasActiveHeater = true;
-            targetTemp = tT;
-          }
-        }
-      } else if (m.kind === 'wall_stove' && m.lit && (m.fuelKg || 0) > 0.01) {
-        if (ambientTemp < tT - 0.2) { m.activeNow = true; hasActiveHeater = true; targetTemp = Math.max(ambientTemp, tT); }
-      } else if (m.kind === 'heat_generator' && m.lit && (m.fuelKg || 0) > 0.01) {
-        if (ambientTemp < tT - 0.2) { m.activeNow = true; hasActiveHeater = true; targetTemp = Math.max(ambientTemp, tT); }
-      }
-    }
-    const overrideTemp = (hasActiveCooler || hasActiveHeater) ? targetTemp : null;
-    return { overrideTemp, acDemandEu: Number(acDemandEu.toFixed(1)), hasActiveCooler, hasActiveHeater };
-  }
-
-  pickNextWallAngle(dome, candidates) {
-    const occ = [...(dome.entrances || []), ...((dome.sockets || []).map(sk => sk.angle)), ...((dome.wallModules || []).map(m => m.angle))];
-    for (const ang of candidates) if (!occ.some(o => angleDiff(ang, o) < 0.32)) return ang;
-    let best = 0, bestD = -1;
-    for (let i = 0; i < 24; i++) { const a = (i / 24) * Math.PI * 2 - Math.PI, md = occ.length ? Math.min(...occ.map(o => angleDiff(a, o))) : Math.PI; if (md > bestD) { bestD = md; best = a; } }
-    return best;
-  }
-
-  syncFuelFields(st) {
-    const f = st.slots?.fuel;
-    if (f && f.amount > 0.001) { st.fuelKg = Number(f.amount.toFixed(3)); st.fuelType = f.id; }
-    else { if (st.slots?.fuel) delete st.slots.fuel; st.fuelKg = 0; }
-  }
-
-  putIntoStationOutput(st, itemId, amount, extraMeta = null) {
-    const n = STRUCTURE_DEFS[st.kind]?.outSlots || 3;
+  putIntoMachineOutput(st, itemId, amount, maxKg = 9999) {
+    if (!st || !itemId || amount <= 0.0001) return 0;
+    st.slots = st.slots || {};
+    const n = this.getMachineOutSlotCount(st.kind) || 6;
     const def = CATALOG[itemId];
-    if (def?.isDish) {
-      for (let i = 0; i < n; i++) {
-        if (!st.slots[`out_${i}`]) {
-          const entry = {
-            id: itemId, amount: 1,
-            dishKcal: extraMeta?.dishKcal ?? def.defaultKcal ?? 1200,
-            dishMl: extraMeta?.dishMl ?? def.defaultMl ?? 300,
-          };
-          if (extraMeta?.dishName) entry.dishName = extraMeta.dishName;
-          st.slots[`out_${i}`] = entry;
-          return true;
-        }
-      }
-      return false;
+    const unitW = def?.weight !== undefined ? def.weight : 1;
+    let curKg = 0;
+    for (let i = 0; i < n; i++) {
+      const o = st.slots[`out_${i}`];
+      if (o) curKg += o.amount * (CATALOG[o.id]?.weight ?? 1);
     }
+    const freeKg = Math.max(0, maxKg - curKg);
+    const disc = def && (def.unit === 'шт' || def.unit === 'м');
+    const take = disc
+      ? Math.min(Math.floor(amount), Math.floor(freeKg / Math.max(0.01, unitW) + 0.0001))
+      : Number(Math.min(amount, freeKg / Math.max(0.01, unitW)).toFixed(3));
+    if (take <= (disc ? 0 : 0.0005)) return 0;
+
     for (let i = 0; i < n; i++) {
       const cur = st.slots[`out_${i}`];
-      if (cur?.id === itemId) {
-        mergeStackSpoil(cur, amount, extraMeta?.spoilPct || 0);
-        cur.amount = Number((cur.amount + amount).toFixed(3));
-        return true;
+      if (cur && cur.id === itemId) {
+        cur.amount = Number((cur.amount + take).toFixed(3));
+        this.syncMachineSlots(st);
+        return take;
       }
     }
-    for (let i = 0; i < n; i++) if (!st.slots[`out_${i}`]) { st.slots[`out_${i}`] = { id: itemId, amount: Number(amount.toFixed(3)) }; return true; }
-    return false;
-  }
-
-  hasOutputSpaceFor(st, itemId) {
-    const isDish = Boolean(CATALOG[itemId]?.isDish);
-    for (let i = 0; i < (STRUCTURE_DEFS[st.kind]?.outSlots || 3); i++) {
-      const cur = st.slots[`out_${i}`];
-      if (!cur || (!isDish && cur.id === itemId)) return true;
-    }
-    return false;
-  }
-
-  findDishIngredients(st) {
-    const rawCount = STRUCTURE_DEFS[st?.kind]?.rawSlots || 2;
-    let baseKey = null, protKey = null;
-    for (let i = 0; i < rawCount; i++) {
-      const k = `raw_${i}`, it = st?.slots?.[k], def = it && CATALOG[it.id];
-      if (!it || it.amount < 0.095 || !def) continue;
-      if (!baseKey && def.isDishBase) baseKey = k;
-      else if (!protKey && def.isDishProtein) protKey = k;
-    }
-    return { baseKey, protKey };
-  }
-
-  getFireCookingState(st) {
-    const rawCount = STRUCTURE_DEFS[st?.kind]?.rawSlots || 2;
-    const pot = st?.slots?.pot, potDef = pot && CATALOG[pot.id];
-    const isIronPot = Boolean(pot && potDef?.isCookingWare);
-    const potWaterL = isIronPot ? (pot.waterLiters || 0) : 0;
-    const potClean = isIronPot && pot.waterType === 'clean';
-    const potDirty = isIronPot && pot.waterType === 'dirty';
-    const potUsable = potClean || potDirty;
-    const { baseKey, protKey } = this.findDishIngredients(st);
-    if (isIronPot && potUsable && baseKey && protKey && potWaterL >= 0.25) {
-      if (potDirty) return { mode: 'dish_wait_water', baseKey, protKey };
-      return { mode: this.hasOutputSpaceFor(st, 'cooked_dish') ? 'dish' : 'dish_no_space', baseKey, protKey };
-    }
-    for (let i = 0; i < rawCount; i++) {
-      const k = `raw_${i}`, it = st?.slots?.[k], def = it && CATALOG[it.id];
-      if (!it || it.amount <= 0.0005 || !def?.canBoilInPot) continue;
-      if (isIronPot && potUsable && potWaterL >= 0.095) {
-        return { mode: potDirty ? 'boil_wait_water' : 'boil', boilKey: k };
+    for (let i = 0; i < n; i++) {
+      if (!st.slots[`out_${i}`]) {
+        st.slots[`out_${i}`] = { id: itemId, amount: Number(take.toFixed(3)) };
+        this.syncMachineSlots(st);
+        return take;
       }
-      if (it.id === 'rice') return { mode: 'rice_needs_pot', boilKey: k };
-      if (it.id === 'potato') return { mode: 'potato_char', boilKey: k };
     }
-    return { mode: 'idle' };
+    return 0;
   }
 
-  pourIntoStationPot(st, inventory) {
-    const pot = st?.slots?.pot;
-    const potDef = pot && CATALOG[pot.id];
-    if (!pot || (!potDef?.canBoilOnFire && !potDef?.isCookingWare)) {
-      return { ok: false, error: 'Поставьте кастрюлю или деревянную флягу в слот посуды!' };
-    }
-    if (potDef.cannotRefill) {
-      return { ok: false, error: 'Сломанная фляга не держит новую воду — можно только забрать оставшуюся.' };
-    }
-    const maxL = potDef.maxLiters || 2.0;
-    let freeL = Math.max(0, maxL - (pot.waterLiters || 0));
-    if (freeL < 0.02) return { ok: false, error: `Ёмкость полна (${maxL} л).` };
-
-    const flasks = inventory.findFlaskSlots(true).filter(f => (f.item.waterLiters || 0) > 0.01);
-    if (!flasks.length) return { ok: false, error: 'Нет фляги или кастрюли с водой.' };
-    flasks.sort((a, b) => (a.item.waterType === 'dirty' ? -1 : 1) - (b.item.waterType === 'dirty' ? -1 : 1));
-    let total = 0;
-    for (const fl of flasks) {
-      if (freeL < 0.02) break;
-      const take = Number(Math.min(freeL, fl.item.waterLiters).toFixed(2));
-      if (take < 0.02) continue;
-      if ((pot.waterLiters || 0) <= 0.01) { pot.waterType = fl.item.waterType; pot.boilProgressMin = 0; }
-      else if (fl.item.waterType === 'dirty') pot.waterType = 'dirty';
-      pot.waterLiters = Number(((pot.waterLiters || 0) + take).toFixed(2));
-      pot.boilTargetMin = Number((pot.waterLiters * (CONFIG.COOKING.WATER_BOIL_MIN_PER_L || 15)).toFixed(1));
-      fl.item.waterLiters = Number(Math.max(0, fl.item.waterLiters - take).toFixed(2));
-      if (fl.item.waterLiters <= 0.01) { fl.item.waterLiters = 0; fl.item.waterType = 'none'; }
-      freeL -= take; total += take;
-    }
-    return { ok: total > 0, liters: Number(total.toFixed(2)) };
+  migrateAllMachineSlots() {
+    for (const s of this.structures) this.syncMachineSlots(s);
   }
 
-  takeFromStationPot(st, inventory) {
-    const pot = st?.slots?.pot;
-    if (!pot || (pot.waterLiters || 0) <= 0.01) return { ok: false, error: 'В посуде нет воды.' };
-    const flasks = inventory.findFlaskSlots(true).filter(f => !f.def.cannotRefill && (f.item.waterLiters || 0) < f.def.maxLiters - 0.01);
-    if (!flasks.length) return { ok: false, error: 'Нет свободной фляги или кастрюли.' };
-    let total = 0;
-    for (const fl of flasks) {
-      if ((pot.waterLiters || 0) <= 0.01) break;
-      const take = Number(Math.min(Math.max(0, fl.def.maxLiters - (fl.item.waterLiters || 0)), pot.waterLiters).toFixed(2));
-      if (take < 0.02) continue;
-      if ((fl.item.waterLiters || 0) <= 0.01) fl.item.waterType = pot.waterType; else if (fl.item.waterType !== pot.waterType) fl.item.waterType = 'dirty';
-      fl.item.waterLiters = Number(((fl.item.waterLiters || 0) + take).toFixed(2));
-      const oldL = pot.waterLiters;
-      pot.waterLiters = Number(Math.max(0, pot.waterLiters - take).toFixed(2));
-      if (pot.waterLiters <= 0.01) { pot.waterLiters = 0; pot.waterType = 'none'; pot.boilProgressMin = 0; pot.boilTargetMin = 0; }
-      else if (oldL > 0) { pot.boilProgressMin = Number(((pot.boilProgressMin || 0) * (pot.waterLiters / oldL)).toFixed(2)); pot.boilTargetMin = Number((pot.waterLiters * 15).toFixed(1)); }
-      total += take;
+  /* MACHINE_SLOTS_NO_DUPE_V2 */
+  syncMachineSlots(st) {
+    if (!st) return;
+    st.slots = st.slots || {};
+    const doMigrate = !st._slotsMigrated;
+    st._slotsMigrated = true;
+    const k = st.kind;
+
+    // Миграция старого hopper -> out_0..N (выполняется только если hopper не пуст)
+    const outN = this.getMachineOutSlotCount(k);
+    if (outN > 0 && st.hopper && Object.keys(st.hopper).length > 0) {
+      const entries = Object.entries(st.hopper);
+      st.hopper = {};
+      for (const [id, amt] of entries) {
+        if (amt > 0.001) this.putIntoMachineOutput(st, id, amt, k === 'deep_drill' ? 300 : 150);
+      }
     }
-    return { ok: total > 0, liters: Number(total.toFixed(2)), waterType: pot.waterType };
-  }
+    if (outN > 0) {
+      let kg = 0;
+      for (let i = 0; i < outN; i++) {
+        const o = st.slots[`out_${i}`];
+        if (o && o.amount > 0.0005) kg += o.amount * (CATALOG[o.id]?.weight ?? 1);
+        else if (o) delete st.slots[`out_${i}`];
+      }
+      st.hopperKg = Number(kg.toFixed(2));
+    }
 
-  updateCompostBin(st, gameHours) {
-    const sp = st.slots?.spoiled, lv = st.slots?.leaves;
-    if (!sp || sp.id !== 'spoiled_food' || sp.amount <= 0.001 || !lv || lv.id !== 'leaves' || lv.amount <= 0.001) return;
-    const outObj = st.slots?.out;
-    if (outObj && outObj.id !== 'compost') return;
-    const freeOut = Math.max(0, 100 - (outObj?.amount || 0));
-    if (freeOut <= 0.01) return;
-
-    // 1 кг spoiled_food + 0.5 кг leaves -> 1.2 кг compost (0.5 кг spoiled / ч)
-    const usedSpoiled = Math.min(0.5 * gameHours, sp.amount, lv.amount * 2.0, freeOut / 1.2);
-    if (usedSpoiled <= 0.0005) return;
-
-    const usedLeaves = usedSpoiled * 0.5;
-    const madeCompost = usedSpoiled * 1.2;
-
-    sp.amount = Number(Math.max(0, sp.amount - usedSpoiled).toFixed(4));
-    if (sp.amount <= 0.0005) delete st.slots.spoiled;
-
-    lv.amount = Number(Math.max(0, lv.amount - usedLeaves).toFixed(4));
-    if (lv.amount <= 0.0005) delete st.slots.leaves;
-
-    if (outObj) outObj.amount = Number((outObj.amount + madeCompost).toFixed(4));
-    else st.slots.out = { id: 'compost', amount: Number(madeCompost.toFixed(4)) };
-  }
-
-  updateFireStation(st, gameHours, gameMinutes, skyInfo, windInfo, world) {
-    this.syncFuelFields(st);
-    if (!st.lit) return;
-    if (st.kind === 'campfire' && (skyInfo?.rainLevel || 0) >= 2 && !this.canLightFireAt(st.x, st.y, skyInfo, windInfo, world).ok) { st.lit = false; return; }
-    const fuelObj = st.slots.fuel;
-    if (!fuelObj || fuelObj.amount <= 0.001) { st.lit = false; this.syncFuelFields(st); return; }
-
-    const burnRateHr = fuelObj.id === 'coal' ? (CONFIG.CAMPFIRE.COAL_BURN_KG_PER_HOUR || 0.45) : fuelObj.id === 'wood_chips' ? (CONFIG.CAMPFIRE.CHIPS_BURN_KG_PER_HOUR || 1.25) : fuelObj.id === 'fuel' ? 0.35 : (CONFIG.CAMPFIRE.BURN_KG_PER_HOUR || 1.0);
-    fuelObj.amount = Math.max(0, Number((fuelObj.amount - burnRateHr * gameHours).toFixed(4)));
-    this.syncFuelFields(st);
-    if (st.fuelKg <= 0.001) { st.lit = false; return; }
-
-    const C = CONFIG.COOKING, rawCount = STRUCTURE_DEFS[st.kind]?.rawSlots || 3;
-    const pot = st.slots.pot;
-    const potDef = pot && CATALOG[pot.id];
-    if (pot && (potDef?.canBoilOnFire || potDef?.isCookingWare) && (pot.waterLiters || 0) > 0.01 && pot.waterType === 'dirty') {
-      const targetMin = pot.waterLiters * (C.WATER_BOIL_MIN_PER_L || 15);
-      pot.boilTargetMin = Number(targetMin.toFixed(1));
-      pot.boilProgressMin = (pot.boilProgressMin || 0) + gameMinutes;
-      if (pot.boilProgressMin >= targetMin) {
-        pot.waterType = 'clean';
-        pot.boilProgressMin = targetMin;
-        if (potDef.boilUsesMax) {
-          const left = (pot.boilUsesLeft !== undefined ? pot.boilUsesLeft : potDef.boilUsesMax) - 1;
-          pot.boilUsesLeft = Math.max(0, left);
-          if (pot.boilUsesLeft <= 0) {
-            st.slots.pot = {
-              id: 'broken_flask',
-              amount: 1,
-              waterLiters: pot.waterLiters,
-              waterType: 'clean',
-            };
-          }
+    if (k === 'server_rack') {
+      if (doMigrate) {
+        if (st.cpuType && (st.cpuCount || 0) > 0 && !Object.keys(st.slots).some(x => x.startsWith('cpu_'))) {
+          const cnt = Math.min(8, Math.floor(st.cpuCount));
+          for (let i = 0; i < cnt; i++) st.slots[`cpu_${i}`] = { id: st.cpuType, amount: 1 };
+        }
+        if (!st.slots.cool_mod) {
+          if (st.hasCryoCooling) st.slots.cool_mod = { id: 'srv_mod_cryo_cooling', amount: 1 };
+          else if (st.hasWaterCooling) st.slots.cool_mod = { id: 'srv_mod_water_cooling', amount: 1 };
+        }
+        if (Array.isArray(st.invested) && st.slots.cool_mod) {
+          st.invested = st.invested.filter(e => e.tag !== 'cool_water' && e.tag !== 'cool_cryo');
+        }
+        if ((st.coolantKg || 0) > 0.01 && !st.slots.coolant) {
+          st.slots.coolant = { id: 'coolant', amount: Number(st.coolantKg.toFixed(3)) };
         }
       }
-    }
-
-    const curPot = st.slots.pot, curPotDef = curPot && CATALOG[curPot.id];
-    const isIronPot = Boolean(curPot && curPotDef?.isCookingWare);
-    const potWaterL = isIronPot ? (curPot.waterLiters || 0) : 0;
-    const potClean = isIronPot && curPot.waterType === 'clean';
-    const potDirty = isIronPot && curPot.waterType === 'dirty';
-    const potUsable = potClean || potDirty;
-    const boilMinPerL = C.WATER_BOIL_MIN_PER_L || 15;
-    const drainPot = (usedL) => {
-      curPot.waterLiters = Number(Math.max(0, curPot.waterLiters - usedL).toFixed(3));
-      if (curPot.waterLiters <= 0.01) {
-        curPot.waterLiters = 0; curPot.waterType = 'none'; curPot.boilProgressMin = 0; curPot.boilTargetMin = 0;
+      let cnt = 0, firstType = null;
+      for (let i = 0; i < 8; i++) {
+        const c = st.slots[`cpu_${i}`];
+        if (c && c.amount > 0) { c.amount = 1; cnt++; if (!firstType) firstType = c.id; }
+        else if (c) delete st.slots[`cpu_${i}`];
+      }
+      st.cpuCount = cnt;
+      st.cpuType = firstType;
+      const cmId = st.slots.cool_mod?.id || null;
+      st.hasWaterCooling = cmId === 'srv_mod_water_cooling';
+      st.hasCryoCooling = cmId === 'srv_mod_cryo_cooling';
+      st.coolingLevel = st.hasCryoCooling ? 'cryo' : st.hasWaterCooling ? 'water' : 'air';
+      if (st.slots.coolant && st.slots.coolant.amount <= 0.0005) delete st.slots.coolant;
+      st.coolantKg = st.slots.coolant?.id === 'coolant' ? Number((st.slots.coolant.amount || 0).toFixed(3)) : 0;
+    } else if (k === 'wooden_barrel') {
+      if (doMigrate && st.hasBarrelFilter && !st.slots.mod) {
+        st.slots.mod = { id: 'barrel_mod_filter', amount: 1, filterLitersLeft: st.barrelFilterLitersLeft ?? 25 };
+      }
+      const modObj = st.slots.mod?.id === 'barrel_mod_filter' ? st.slots.mod : null;
+      st.hasBarrelFilter = Boolean(modObj);
+      st.hasFunnel = st.hasBarrelFilter;
+      if (modObj) {
+        if (modObj.filterLitersLeft === undefined) modObj.filterLitersLeft = 25;
+        st.barrelFilterLitersLeft = Number(Math.max(0, Math.min(25, modObj.filterLitersLeft)).toFixed(3));
+        if (st.barrelFilterLitersLeft <= 0.01 && st.slots.filter?.id === 'air_filter' && st.slots.filter.amount >= 1) {
+          st.slots.filter.amount -= 1;
+          if (st.slots.filter.amount < 1) delete st.slots.filter;
+          modObj.filterLitersLeft = 25;
+          st.barrelFilterLitersLeft = 25;
+        }
       } else {
-        curPot.boilTargetMin = Number((curPot.waterLiters * boilMinPerL).toFixed(1));
-        curPot.boilProgressMin = Math.min(curPot.boilProgressMin || 0, curPot.boilTargetMin);
+        st.barrelFilterLitersLeft = 0;
       }
-    };
-
-    const { baseKey: dBaseInit, protKey: dProtInit } = this.findDishIngredients(st);
-    const hasDishPair = Boolean(dBaseInit && dProtInit);
-    const holdForDish = Boolean(isIronPot && potUsable && hasDishPair && potWaterL >= 0.25 && (potDirty || !this.hasOutputSpaceFor(st, 'cooked_dish')));
-
-    let didDishOrBoil = false;
-    if (isIronPot && hasDishPair && potWaterL >= 0.25 && potClean && this.hasOutputSpaceFor(st, 'cooked_dish')) {
-      didDishOrBoil = true;
-      st.dishProgressMin = (st.dishProgressMin || 0) + gameMinutes;
-      st.cookProgressMin = 0;
-      const DISH_MIN = 10;
-      while (st.dishProgressMin + 0.0001 >= DISH_MIN && (curPot.waterLiters || 0) >= 0.25 && this.hasOutputSpaceFor(st, 'cooked_dish')) {
-        const pair = this.findDishIngredients(st);
-        if (!pair.baseKey || !pair.protKey) break;
-        const baseObj = st.slots[pair.baseKey], protObj = st.slots[pair.protKey];
-        const baseTake = Number(Math.min(0.30, baseObj.amount).toFixed(3));
-        const protTake = Number(Math.min(0.25, protObj.amount).toFixed(3));
-        const waterTake = Number(Math.min(0.35, curPot.waterLiters).toFixed(3));
-        const isRice = baseObj.id === 'rice' || baseObj.id === 'boiled_rice';
-        const isFish = protObj.id === 'raw_fish' || protObj.id === 'cooked_fish';
-        const baseKcalRate = baseObj.id === 'boiled_potato' ? 2450 : baseObj.id === 'potato' ? 2350 : baseObj.id === 'boiled_rice' ? 2300 : 2200;
-        const protKcalRate = protObj.id === 'cooked_meat' ? 2950 : protObj.id === 'raw_meat' ? 2800 : protObj.id === 'cooked_fish' ? 2550 : 2400;
-        const dishKcal = Math.round((baseTake * baseKcalRate + protTake * protKcalRate) * 1.12);
-        const dishMl = Math.round(waterTake * 800 + baseTake * (isRice ? 350 : 150) + protTake * (isFish ? 180 : 120));
-        const dishName = isRice ? (isFish ? 'Рис с рыбой' : 'Плов (рис, мясо)') : (isFish ? 'Уха (картофель, рыба)' : 'Рагу (картофель, мясо)');
-        st.dishProgressMin = Math.max(0, st.dishProgressMin - DISH_MIN);
-        baseObj.amount = Number((baseObj.amount - baseTake).toFixed(4));
-        if (baseObj.amount <= 0.0005) delete st.slots[pair.baseKey];
-        protObj.amount = Number((protObj.amount - protTake).toFixed(4));
-        if (protObj.amount <= 0.0005) delete st.slots[pair.protKey];
-        drainPot(waterTake);
-        this.putIntoStationOutput(st, 'cooked_dish', 1, { dishKcal, dishMl, dishName });
+    } else if (k === 'nuclear_plant') {
+      if (doMigrate) {
+        if ((st.uraniumOreKg || 0) > 0.01 && !st.slots.ore_0) st.slots.ore_0 = { id: 'uranium_ore', amount: Number(st.uraniumOreKg.toFixed(3)) };
+        if ((st.enrichedUraniumKg || 0) > 0.01 && !st.slots.fuel_0) st.slots.fuel_0 = { id: 'enriched_uranium', amount: Number(st.enrichedUraniumKg.toFixed(3)) };
       }
-      const remPair = this.findDishIngredients(st);
-      if (!remPair.baseKey || !remPair.protKey || (curPot.waterLiters || 0) < 0.25) st.dishProgressMin = 0;
-    } else {
-      st.dishProgressMin = 0;
-    }
-
-    if (!didDishOrBoil && !holdForDish && isIronPot && potClean && potWaterL >= 0.095) {
-      const findBoilKey = () => {
-        for (let i = 0; i < rawCount; i++) {
-          const k = `raw_${i}`, it = st.slots[k], d = it && CATALOG[it.id];
-          if (!it || it.amount <= 0.0005 || !d?.canBoilInPot) continue;
-          const outId = it.id === 'rice' ? 'boiled_rice' : 'boiled_potato';
-          if (this.hasOutputSpaceFor(st, outId)) return k;
-        }
-        return null;
-      };
-      let boilKey = findBoilKey();
-      if (boilKey) {
-        didDishOrBoil = true;
-        st.cookProgressMin = (st.cookProgressMin || 0) + gameMinutes;
-        while (boilKey && (curPot.waterLiters || 0) >= 0.005) {
-          const raw = st.slots[boilKey], outId = raw.id === 'rice' ? 'boiled_rice' : 'boiled_potato';
-          if (!this.hasOutputSpaceFor(st, outId)) break;
-          const batchKg = Math.min(C.PORTION_KG || 0.1, raw.amount, curPot.waterLiters);
-          const needMin = (batchKg / (C.PORTION_KG || 0.1)) * 2.5;
-          if (st.cookProgressMin + 0.0001 < needMin) break;
-          st.cookProgressMin = Math.max(0, st.cookProgressMin - needMin);
-          const yieldMult = raw.id === 'rice' ? 1.2 : 1.0;
-          this.putIntoStationOutput(st, outId, Number((batchKg * yieldMult).toFixed(3)));
-          drainPot(batchKg);
-          raw.amount = Number((raw.amount - batchKg).toFixed(4));
-          if (raw.amount <= 0.0005) { delete st.slots[boilKey]; boilKey = findBoilKey(); }
-        }
-        if (!boilKey || (curPot.waterLiters || 0) < 0.095) st.cookProgressMin = 0;
+      if (st.slots.ore_0 && st.slots.ore_0.amount <= 0.0005) delete st.slots.ore_0;
+      if (st.slots.fuel_0 && st.slots.fuel_0.amount <= 0.0005) delete st.slots.fuel_0;
+      st.uraniumOreKg = st.slots.ore_0?.id === 'uranium_ore' ? Number(st.slots.ore_0.amount.toFixed(3)) : 0;
+      st.enrichedUraniumKg = st.slots.fuel_0?.id === 'enriched_uranium' ? Number(st.slots.fuel_0.amount.toFixed(3)) : 0;
+    } else if (k === 'cryo_pod') {
+      if (doMigrate) {
+        if ((st.coolantKg || 0) > 0.01 && !st.slots.coolant) st.slots.coolant = { id: 'coolant', amount: Number(st.coolantKg.toFixed(3)) };
+        if ((st.bioExoticStock || 0) >= 1 && !st.slots.bio) st.slots.bio = { id: 'bio_exotic', amount: Math.floor(st.bioExoticStock) };
       }
-    }
-
-    if (!didDishOrBoil && !holdForDish) {
-      const potBlocksPotato = Boolean(isIronPot && potUsable && (curPot.waterLiters || 0) >= 0.095);
-      const findDryKey = () => {
-        for (let i = 0; i < rawCount; i++) {
-          const k = `raw_${i}`, it = st.slots[k], d = it && CATALOG[it.id];
-          if (!it || !d?.cookTo) continue;
-          if (it.id === 'potato' && potBlocksPotato) continue;
-          if (this.hasOutputSpaceFor(st, d.cookTo)) return k;
-        }
-        return null;
-      };
-      let foodKey = findDryKey();
-      if (foodKey) {
-        st.cookProgressMin = (st.cookProgressMin || 0) + gameMinutes;
-        while (foodKey) {
-          const raw = st.slots[foodKey], def = raw && CATALOG[raw.id];
-          if (!raw || raw.amount <= 0.0005) { delete st.slots[foodKey]; break; }
-          if (!def?.cookTo || !this.hasOutputSpaceFor(st, def.cookTo) || (raw.id === 'potato' && potBlocksPotato)) break;
-          const batchKg = Math.min(C.PORTION_KG || 0.1, raw.amount), needMin = (batchKg / (C.PORTION_KG || 0.1)) * (C.PORTION_MINUTES || 2);
-          if (st.cookProgressMin + 0.0001 < needMin) break;
-          st.cookProgressMin = Math.max(0, st.cookProgressMin - needMin);
-          this.putIntoStationOutput(st, def.cookTo, Number((batchKg * (def.cookYieldRatio ?? 0.9)).toFixed(3)));
-          raw.amount = Number((raw.amount - batchKg).toFixed(4));
-          if (raw.amount <= 0.0005) { delete st.slots[foodKey]; foodKey = findDryKey(); }
-        }
-      } else st.cookProgressMin = 0;
-    }
-
-    if (STRUCTURE_DEFS[st.kind]?.canSmelt && st.slots.fuel?.id === 'coal') {
-      const fRecs = REGISTRY.list('furnaceRecipes');
-      let oreKey = null, rec = null;
-      for (let i = 0; i < rawCount; i++) { const k = `raw_${i}`, it = st.slots[k], r = it && fRecs.find(x => x.input === it.id); if (r && this.hasOutputSpaceFor(st, r.output)) { oreKey = k; rec = r; break; } }
-      if (oreKey && rec) {
-        st.smeltProgressMin = (st.smeltProgressMin || 0) + gameMinutes;
-        while (oreKey && rec && st.slots.fuel?.id === 'coal' && st.slots.fuel.amount > 0.001) {
-          const ore = st.slots[oreKey];
-          if (!ore || ore.amount <= 0.0005) { delete st.slots[oreKey]; break; }
-          if (!this.hasOutputSpaceFor(st, rec.output)) break;
-          const batchOut = Math.min(0.1, ore.amount / (rec.orePerIngot || 1.5), st.slots.fuel.amount / (rec.coalPerIngot || 0.5));
-          if (batchOut <= 0.001) break;
-          const needMin = (batchOut / (rec.amount || 1.0)) * (rec.gameMinutes || 25);
-          if (st.smeltProgressMin + 0.0001 < needMin) break;
-          st.smeltProgressMin = Math.max(0, st.smeltProgressMin - needMin);
-          ore.amount = Number(Math.max(0, ore.amount - batchOut * (rec.orePerIngot || 1.5)).toFixed(4));
-          st.slots.fuel.amount = Number(Math.max(0, st.slots.fuel.amount - batchOut * (rec.coalPerIngot || 0.5)).toFixed(4));
-          this.putIntoStationOutput(st, rec.output, Number(batchOut.toFixed(3)));
-          this.syncFuelFields(st);
-          if (ore.amount <= 0.001) {
-            delete st.slots[oreKey]; oreKey = null; rec = null;
-            for (let i = 0; i < rawCount; i++) { const k = `raw_${i}`, it = st.slots[k], r = it && fRecs.find(x => x.input === it.id); if (r && this.hasOutputSpaceFor(st, r.output)) { oreKey = k; rec = r; break; } }
-          }
-        }
-      } else st.smeltProgressMin = 0;
-    }
-  }
-
-  getBioCatalogFor(st) {
-    const type = STRUCTURE_DEFS[st.kind]?.bioStationType;
-    if (type === 'crop') {
-      return REGISTRY.list('crops').map(c => ({ id: c.id, name: c.name, iconKey: c.iconKey, growHours: c.growHours, restsAtNight: true, outputId: c.output, outputAmt: Number(((c.yieldKg[0] + c.yieldKg[1]) * 0.75).toFixed(2)) }));
-    }
-    if (type === 'bio') {
-      const mList = REGISTRY.list('mushrooms').map(m => ({ id: m.id, name: `${m.name} (0% света)`, iconKey: m.iconKey, growHours: m.growHours, restsAtNight: false, outputId: m.output, outputAmt: Number(((m.yieldKg[0] + m.yieldKg[1]) * 0.65).toFixed(2)) }));
-      const eOut = { cryo_bloom: ['coolant', 1.5], toxo_vine: ['refined_reagent', 1], acid_fern: ['bio_rare', 1], rad_fern: ['bio_exotic', 1] };
-      const eList = REGISTRY.list('exoticPlants').map(e => ({ id: e.id, name: `${e.name} (экзотика)`, iconKey: e.iconKey, growHours: e.growHours, restsAtNight: false, outputId: eOut[e.id]?.[0] || 'refined_reagent', outputAmt: eOut[e.id]?.[1] || 1 }));
-      return [...mList, ...eList];
-    }
-    if (type === 'crystal') {
-      const cOut = { cryo_crystal: ['coolant', 3.0], thermo_crystal: ['sulfur', 4.0], energy_crystal: ['energy_crystal', 1] };
-      return REGISTRY.list('crystals').map(cr => ({ id: cr.id, name: cr.name, iconKey: cr.iconKey, growHours: cr.growHours, restsAtNight: false, outputId: cOut[cr.id]?.[0] || 'energy_crystal', outputAmt: cOut[cr.id]?.[1] || 1 }));
-    }
-    return [];
-  }
-
-  updateBioStation(st, gameHours, hourOfDay = 12) {
-    const def = STRUCTURE_DEFS[st.kind];
-    if (!def?.bioStationType || !st.bioTargetId || st.bioReadyLoot) return;
-    const entry = this.getBioCatalogFor(st).find(x => x.id === st.bioTargetId);
-    if (!entry) return;
-    const powered = Boolean(st.powered && st.enabled !== false), hasFeed = (st.bioFeedKg || 0) > 0.01;
-    if (!powered || (def.bioStationType !== 'crop' && !hasFeed)) {
-      if (def.bioStationType === 'bio' || def.bioStationType === 'crystal') {
-        st.bioFailHours = (st.bioFailHours || 0) + gameHours;
-        if (st.bioFailHours >= (def.bioStationType === 'bio' ? 4 : 6)) {
-          st.bioReadyLoot = def.bioStationType === 'bio' ? { id: 'slime', amount: 0.6, spoiled: true } : { id: 'stone', amount: 2.0, spoiled: true };
-          st.bioProgressPct = 0; st.bioFailHours = 0;
+      if (st.slots.coolant && st.slots.coolant.amount <= 0.0005) delete st.slots.coolant;
+      if (st.slots.bio && st.slots.bio.amount <= 0.0005) delete st.slots.bio;
+      st.coolantKg = st.slots.coolant?.id === 'coolant' ? Number(st.slots.coolant.amount.toFixed(3)) : 0;
+      st.bioExoticStock = st.slots.bio?.id === 'bio_exotic' ? Number(st.slots.bio.amount.toFixed(3)) : 0;
+    } else if (k === 'survival_pod') {
+      if (doMigrate && (st.coolantKg || 0) > 0.01 && !st.slots.coolant) {
+        st.slots.coolant = { id: 'coolant', amount: Number(st.coolantKg.toFixed(3)) };
+      }
+      if (st.slots.coolant && st.slots.coolant.amount <= 0.0005) delete st.slots.coolant;
+      st.coolantKg = st.slots.coolant?.id === 'coolant' ? Number(st.slots.coolant.amount.toFixed(3)) : 0;
+      if ((st.filterIntegrity || 0) <= 0.1 && st.slots.filter?.id === 'air_filter' && st.slots.filter.amount >= 1) {
+        st.slots.filter.amount -= 1;
+        if (st.slots.filter.amount < 1) delete st.slots.filter;
+        st.filterIntegrity = 100;
+      }
+    } else if (k === 'water_purifier') {
+      if ((st.filterIntegrity || 0) <= 0.1 && st.slots.filter?.id === 'air_filter' && st.slots.filter.amount >= 1) {
+        st.slots.filter.amount -= 1;
+        if (st.slots.filter.amount < 1) delete st.slots.filter;
+        st.filterIntegrity = 100;
+      }
+    } else if (k === 'oil_refinery') {
+      if (st.slots.oil_in?.id === 'crude_oil' && st.slots.oil_in.amount > 0.01 && (st.oilLiters || 0) < 99.9) {
+        const move = Number(Math.min(100 - (st.oilLiters || 0), st.slots.oil_in.amount).toFixed(3));
+        if (move > 0.005) {
+          st.oilLiters = Number(((st.oilLiters || 0) + move).toFixed(3));
+          st.slots.oil_in.amount = Number((st.slots.oil_in.amount - move).toFixed(3));
+          if (st.slots.oil_in.amount <= 0.001) delete st.slots.oil_in;
         }
       }
-      return;
-    }
-    st.bioFailHours = Math.max(0, (st.bioFailHours || 0) - gameHours);
-    const L = CONFIG.LIGHT || { CROP_REST_START_HOUR: 19, CROP_REST_END_HOUR: 5 };
-    if (entry.restsAtNight && (hourOfDay >= L.CROP_REST_START_HOUR || hourOfDay < L.CROP_REST_END_HOUR)) return;
-
-    const speedMult = def.bioStationType === 'crop' ? (hasFeed ? 2.6 : 2.0) : 1.0;
-    if (hasFeed) st.bioFeedKg = Math.max(0, Number((st.bioFeedKg - (def.bioStationType === 'crop' ? 0.06 : 0.05) * gameHours).toFixed(3)));
-    st.bioProgressPct = Math.min(100, Number(((st.bioProgressPct || 0) + (100 / Math.max(1, entry.growHours)) * speedMult * gameHours).toFixed(2)));
-    if (st.bioProgressPct >= 100) st.bioReadyLoot = { id: entry.outputId, amount: entry.outputAmt, spoiled: false };
-  }
-
-  getActiveStorageTier(st) {
-    const stDef = STRUCTURE_DEFS[st.kind];
-    if (!stDef?.preservesTier) return 'none';
-    const ok = Boolean(st.powered && st.enabled !== false && (!stDef.reagentId || (st.reagentKg || 0) > 0.01));
-    return ok ? stDef.preservesTier : 'none';
-  }
-
-  updateStorageSpoilage(st, gameHours, ambientTemp, envOpts = {}) {
-    const stDef = STRUCTURE_DEFS[st.kind];
-    if (!stDef?.storageSlots || !st.slots) return;
-    if (stDef.reagentId && st.powered && st.enabled !== false && (st.reagentKg || 0) > 0) {
-      st.reagentKg = Math.max(0, Number((st.reagentKg - (stDef.reagentKgPerHr || 0.04) * gameHours).toFixed(3)));
-    }
-    const storageTier = this.getActiveStorageTier(st);
-    const opts = { ...envOpts, storageTier };
-    for (const [k, obj] of Object.entries(st.slots)) {
-      if (!obj) continue;
-      const def = CATALOG[obj.id];
-      if (!def) continue;
-      if (def.isFreezeCapsule && obj.capsuleSlots) {
-        const capActive = obj.active !== false && (obj.chargeEu ?? 0) > 0.01 && (obj.coolantCharge ?? 0) > 0.01;
-        for (const [ck, sub] of Object.entries(obj.capsuleSlots)) {
-          if (!sub) continue;
-          if (capActive && !CATALOG[sub.id]?.isCanned) continue;
-          const r = advanceItemSpoilage(sub, gameHours, ambientTemp, { ...opts, isFreezeCapsule: capActive });
-          if (r.spoiled) obj.capsuleSlots[ck] = r.replacement;
+    } else if (k === 'pumpjack') {
+      if (doMigrate) {
+        const curOutOil = (st.slots.out_0?.id === 'crude_oil' ? st.slots.out_0.amount : 0) + (st.slots.out_1?.id === 'crude_oil' ? st.slots.out_1.amount : 0);
+        if ((st.oilLiters || 0) > curOutOil + 0.05) {
+          this.putIntoMachineOutput(st, 'crude_oil', st.oilLiters - curOutOil, 100);
         }
-        continue;
       }
-      const res = advanceItemSpoilage(obj, gameHours, ambientTemp, opts);
-      if (res.spoiled) st.slots[k] = res.replacement;
+      st.oilLiters = Number(((st.slots.out_0?.id === 'crude_oil' ? st.slots.out_0.amount : 0) + (st.slots.out_1?.id === 'crude_oil' ? st.slots.out_1.amount : 0)).toFixed(3));
+    } else if (STRUCTURE_DEFS[k]?.bioStationType) {
+      const fId = STRUCTURE_DEFS[k].feedItemId;
+      if (doMigrate && (st.bioFeedKg || 0) > 0.01 && !st.slots.feed) {
+        st.slots.feed = { id: fId, amount: Number(st.bioFeedKg.toFixed(3)) };
+      }
+      if (st.slots.feed && st.slots.feed.amount <= 0.0005) delete st.slots.feed;
+      st.bioFeedKg = st.slots.feed?.id === fId ? Number(st.slots.feed.amount.toFixed(3)) : 0;
+    } else if (k === 'drone') {
+      if (doMigrate && (st.droneModules?.length || 0) > 0 && !Object.keys(st.slots).some(x => x.startsWith('dmod_'))) {
+        st.droneModules.slice(0, 4).forEach((m, idx) => { st.slots[`dmod_${idx}`] = { id: `drone_mod_${m}`, amount: 1 }; });
+      }
+      const mods = [];
+      for (let i = 0; i < 4; i++) {
+        const o = st.slots[`dmod_${i}`], d = o && CATALOG[o.id];
+        if (d?.droneModule && o.amount > 0) { o.amount = 1; mods.push(d.droneModule); }
+        else if (o) delete st.slots[`dmod_${i}`];
+      }
+      st.droneModules = mods;
+    /* VEH_FUEL_SLOT_SYNC_V1 */
+    } else if (k === 'rover' || k === 'rocket_pad') {
+      const maxF = k === 'rocket_pad' ? 1000 : 100;
+      if (doMigrate && (st.fuelKg || 0) > 0.01 && !st.slots.fuel) {
+        st.slots.fuel = { id: 'fuel', amount: Number(Math.min(maxF, st.fuelKg).toFixed(3)) };
+      }
+      if (st.slots.fuel && (st.slots.fuel.id !== 'fuel' || st.slots.fuel.amount <= 0.0005)) {
+        delete st.slots.fuel;
+      }
+      if (st.slots.fuel && st.slots.fuel.amount > maxF) st.slots.fuel.amount = maxF;
+      st.fuelKg = st.slots.fuel?.id === 'fuel' ? Number(st.slots.fuel.amount.toFixed(3)) : 0;
     }
   }
-
-  updateStructures(gameDt, skyInfo = null, windInfo = null, world = null, time = null) {
+  updateStructures(gameDt, skyInfo = null, windInfo = null, world = null, time = null, player = null, realDt = 0.016) {
     const gameHours = gameDt / 3600, gameMinutes = gameDt / 60;
     if (gameHours <= 0) return;
     const rainRate = CONFIG.WATER.RAIN_FILL_L_PER_HR[skyInfo?.rainLevel || 0] || 0;
@@ -717,14 +373,44 @@ export class StructureManager {
 
     for (const s of this.structures) {
       if (!s.built) continue;
+      this.syncMachineSlots(s);
       if (s.kind === 'campfire' || s.kind === 'furnace') this.updateFireStation(s, gameHours, gameMinutes, skyInfo, windInfo, world);
       else if (s.kind === 'compost_bin') this.updateCompostBin(s, gameHours);
       else if (s.kind === 'coal_generator') this.syncFuelFields(s);
-      else if (s.kind === 'wooden_barrel' && s.hasFunnel && rainRate > 0) {
+      else if (s.kind === 'wooden_barrel' && s.barrelOpen && rainRate > 0) {
         const maxL = getWaterTankMaxLiters(s);
         if (s.waterLiters < maxL) {
-          s.waterType = 'dirty';
-          s.waterLiters = Math.min(maxL, Number((s.waterLiters + rainRate * gameHours).toFixed(3)));
+          if (s.hasBarrelFilter) {
+            const left = s.barrelFilterLitersLeft || 0;
+            if (left > 0.005) {
+              const addL = Math.min(maxL - s.waterLiters, rainRate * gameHours, left);
+              if (addL > 0.0005) {
+                if (s.waterLiters <= 0.01 || s.waterType === 'none') s.waterType = 'clean';
+                s.waterLiters = Math.min(maxL, Number((s.waterLiters + addL).toFixed(3)));
+                s.barrelFilterLitersLeft = Math.max(0, Number((left - addL).toFixed(3)));
+                if (s.slots?.mod?.id === 'barrel_mod_filter') s.slots.mod.filterLitersLeft = s.barrelFilterLitersLeft;
+              }
+            }
+          } else {
+            s.waterType = 'dirty';
+            s.waterLiters = Math.min(maxL, Number((s.waterLiters + rainRate * gameHours).toFixed(3)));
+          }
+        }
+      } else if (s.kind === 'nuclear_plant') {
+        /* SLOTS_PROC_SYNC_V1 */
+        const ore = s.uraniumOreKg || 0, maxEn = 30, en = s.enrichedUraniumKg || 0;
+        if (s.enabled !== false && ore > 0.001 && en < maxEn - 0.001) {
+          const oreRate = CONFIG.ENERGY?.NUCLEAR_ORE_KG_HR || 2.0;
+          const ratio = CONFIG.ENERGY?.NUCLEAR_ENRICH_RATIO || 0.25;
+          const useOre = Math.min(ore, oreRate * gameHours, (maxEn - en) / ratio);
+          if (useOre > 0.0005 && s.slots.ore_0?.id === 'uranium_ore') {
+            s.slots.ore_0.amount = Math.max(0, Number((s.slots.ore_0.amount - useOre).toFixed(4)));
+            if (s.slots.ore_0.amount <= 0.0005) delete s.slots.ore_0;
+            const addEn = Number((useOre * ratio).toFixed(4));
+            if (s.slots.fuel_0?.id === 'enriched_uranium') s.slots.fuel_0.amount = Math.min(maxEn, Number((s.slots.fuel_0.amount + addEn).toFixed(4)));
+            else s.slots.fuel_0 = { id: 'enriched_uranium', amount: addEn };
+            this.syncMachineSlots(s);
+          }
         }
       } else if (s.kind === 'cargo_drone_pad') {
         this.updateCargoDronePad(s, gameDt);
@@ -739,15 +425,15 @@ export class StructureManager {
           const drainPerHr = hazardLoad > 0.05 ? Math.max(0.4, hazardLoad) : 0.08;
           s.filterIntegrity = Math.max(0, Number(((s.filterIntegrity || 0) - drainPerHr * gameHours).toFixed(2)));
         }
+        const smpD = world?.getBiomeSampleFast ? world.getBiomeSampleFast(s.x, s.y, hourOfDay, s) : (world?.getBiomeSampleAt ? world.getBiomeSampleAt(s.x, s.y, hourOfDay) : { tempOffset: 0, isExtreme: false, dustLevel: 0, toxLevel: 0, acidLevel: 0, radLevel: 0 });
+        const ambD = time ? time.getAmbientTemp(smpD.tempOffset || 0, smpD.isExtreme) : (18 + (smpD.tempOffset || 0));
         if (s.wallModules?.length) {
-          const smpM = world?.getBiomeSampleFast ? world.getBiomeSampleFast(s.x, s.y, hourOfDay, s) : (world?.getBiomeSampleAt ? world.getBiomeSampleAt(s.x, s.y, hourOfDay) : { tempOffset: 0, isExtreme: false });
-          const ambM = time ? time.getAmbientTemp(smpM.tempOffset || 0, smpM.isExtreme) : (18 + (smpM.tempOffset || 0));
           const areaScale = (s.radius * s.radius) / Math.pow(CONFIG.DOME?.BASE_AREA_RADIUS_M || 3.0, 2);
           const insul = s.kind === 'composite_dome' ? 0.25 : 1.0;
-          this.getDomeModuleClimateInfo(s, ambM);
+          this.getDomeModuleClimateInfo(s, ambD);
           for (const m of s.wallModules) {
             if (!m.activeNow) continue;
-            const dT = Math.abs((m.targetTemp ?? s.targetTemp ?? 21) - ambM);
+            const dT = Math.abs((m.targetTemp ?? s.targetTemp ?? 21) - ambD);
             if (m.kind === 'air_conditioner' && (m.coolantKg || 0) > 0.01) {
               const useC = 0.008 * areaScale * Math.max(0.5, dT / 10) * insul * gameHours;
               m.coolantKg = Math.max(0, Number(((m.coolantKg || 0) - useC).toFixed(4)));
@@ -760,14 +446,17 @@ export class StructureManager {
             }
           }
         }
+        this.updateDomeDoorsAndClimate(s, gameDt, realDt, player, world, time, ambD, smpD);
       } else if (s.kind === 'cryo_pod' && s.cryoActive) {
         s.cryoStopReason = '';
         if (!s.powered) { s.cryoActive = false; s.cryoStopReason = 'Отключилось питание EU!'; }
         else if ((s.coolantKg || 0) <= 0.001) { s.cryoActive = false; s.cryoStopReason = 'Закончился Хладагент!'; }
         else if ((s.bioExoticStock || 0) <= 0.001) { s.cryoActive = false; s.cryoStopReason = 'Закончился экзотический биоматериал!'; }
         else {
-          s.coolantKg = Math.max(0, Number(((s.coolantKg || 0) - (0.015 / 24) * gameHours).toFixed(5)));
-          s.bioExoticStock = Math.max(0, Number(((s.bioExoticStock || 0) - (1 / 720) * gameHours).toFixed(5)));
+          /* CRYO_SURV_SLOTS_V1 */
+          if (s.slots.coolant) { s.slots.coolant.amount = Math.max(0, Number((s.slots.coolant.amount - (0.015 / 24) * gameHours).toFixed(5))); if (s.slots.coolant.amount <= 0.0005) delete s.slots.coolant; }
+          if (s.slots.bio) { s.slots.bio.amount = Math.max(0, Number((s.slots.bio.amount - (1 / 720) * gameHours).toFixed(5))); if (s.slots.bio.amount <= 0.0005) delete s.slots.bio; }
+          this.syncMachineSlots(s);
           if (s.coolantKg <= 0.001) { s.cryoActive = false; s.cryoStopReason = 'Закончился Хладагент!'; }
           else if (s.bioExoticStock <= 0.001) { s.cryoActive = false; s.cryoStopReason = 'Закончился экзотический биоматериал!'; }
         }
@@ -776,7 +465,7 @@ export class StructureManager {
         const ext = Math.abs(smp.tempOffset || 0) >= 15, dirty = (smp.dustLevel || 0) > 0 || (smp.toxLevel || 0) > 0 || (smp.acidLevel || 0) > 0;
         if (s.powered) s.podEnergyEu = Math.min(3000, (s.podEnergyEu || 0) + 180 * gameHours);
         else if (s.podEnergyEu > 0) s.podEnergyEu = Math.max(0, Number((s.podEnergyEu - (ext ? 90 : 35) * gameHours).toFixed(1)));
-        if (ext && (s.coolantKg || 0) > 0) s.coolantKg = Math.max(0, Number((s.coolantKg - 0.18 * gameHours).toFixed(3)));
+        if (ext && s.slots.coolant) { s.slots.coolant.amount = Math.max(0, Number((s.slots.coolant.amount - 0.18 * gameHours).toFixed(4))); this.syncMachineSlots(s); }
         if (dirty && (s.filterIntegrity || 0) > 0) s.filterIntegrity = Math.max(0, Number((s.filterIntegrity - 1.2 * gameHours).toFixed(2)));
       } else if (s.kind === 'offshore_pump' && s.enabled !== false && s.powered && (s.waterLiters || 0) < 50) {
         s.waterType = s.sourceWaterType || 'dirty';
@@ -791,11 +480,13 @@ export class StructureManager {
             if (s.inputWaterLiters <= 0.01) { s.inputWaterLiters = 0; s.inputWaterType = 'none'; }
             s.waterType = 'clean'; s.waterLiters = Math.min(100, Number(((s.waterLiters || 0) + proc).toFixed(3)));
             s.filterIntegrity = Math.max(0, Number(((s.filterIntegrity || 0) - cfg.f * (proc / cfg.r)).toFixed(2)));
-            if (cfg.by) { s.hopper = s.hopper || {}; s.hopper[cfg.by] = Number(((s.hopper[cfg.by] || 0) + proc * cfg.k).toFixed(3)); s.hopperKg = Number(Object.values(s.hopper).reduce((a, b) => a + b, 0).toFixed(2)); }
+            /* IND_SLOTS_OUT_V1 */
+            if (cfg.by) this.putIntoMachineOutput(s, cfg.by, proc * cfg.k, 100);
           }
         }
       } else if (s.kind === 'pumpjack' && s.enabled !== false && s.powered && (s.oilLiters || 0) < 100) {
-        s.oilLiters = Math.min(100, Number(((s.oilLiters || 0) + 6 * gameHours).toFixed(3)));
+        this.putIntoMachineOutput(s, 'crude_oil', 6 * gameHours, 100);
+        this.syncMachineSlots(s);
       } else if (s.kind === 'oil_refinery' && s.enabled !== false && s.powered && s.waterType === 'clean' && (s.waterLiters || 0) >= 0.02 && (s.oilLiters || 0) >= 0.02 && (s.fuelLiters || 0) < 100) {
         const use = Math.min(s.oilLiters, s.waterLiters * 2, 8 * gameHours);
         if (use > 0.002) {
@@ -803,8 +494,7 @@ export class StructureManager {
           s.waterLiters = Number(Math.max(0, s.waterLiters - use * 0.5).toFixed(3));
           if (s.waterLiters <= 0.01) { s.waterLiters = 0; s.waterType = 'none'; }
           s.fuelLiters = Math.min(100, Number(((s.fuelLiters || 0) + use * 0.75).toFixed(3)));
-          s.hopper = s.hopper || {}; s.hopper.polymer_resin = Number(((s.hopper.polymer_resin || 0) + use * 0.35).toFixed(3));
-          s.hopperKg = Number(Object.values(s.hopper).reduce((a, b) => a + b, 0).toFixed(2));
+          this.putIntoMachineOutput(s, 'polymer_resin', use * 0.35, 100);
         }
       }
 
@@ -824,380 +514,6 @@ export class StructureManager {
       if (STRUCTURE_DEFS[s.kind]?.bioStationType) this.updateBioStation(s, gameHours, hourOfDay);
       if (STRUCTURE_DEFS[s.kind]?.isComputeNode) this.updateComputeCooling(s, gameHours, world, time);
     }
-  }
-
-  getLocalTempAtStructure(st, world = null, time = null) {
-    const dome = this.getDomeContaining(st.x, st.y);
-    if (dome && dome.powered && dome.climateOn) return dome.targetTemp ?? 21;
-    const smp = world?.getBiomeSampleFast ? world.getBiomeSampleFast(st.x, st.y, time?.hourOfDay ?? 12, st) : (world?.getBiomeSampleAt ? world.getBiomeSampleAt(st.x, st.y, time?.hourOfDay ?? 12) : { tempOffset: 0, isExtreme: false });
-    return time ? time.getAmbientTemp(smp.tempOffset || 0, smp.isExtreme) : (18 + (smp.tempOffset || 0));
-  }
-
-  getComputeNodeMetrics(st, localTemp = 20) {
-    const spec = st?.cpuType ? CPU_SPECS[st.cpuType] : null;
-    const count = Math.max(0, Math.floor(st?.cpuCount || 0));
-    const rawHz = spec ? count * spec.hz : 0;
-    const heatW = spec ? count * spec.heatW : 0;
-
-    // 1. Воздушное охлаждение (в Вечной мерзлоте/Тундре намного мощнее!)
-    const airCapW = Math.max(12, Math.round(45 + Math.max(0, 24 - localTemp) * 4.8 - Math.max(0, localTemp - 28) * 1.4));
-    // 2. Водяное охлаждение (чистая вода)
-    const waterReady = Boolean(st.hasWaterCooling && st.coolingLevel === 'water' && (st.waterLiters || 0) > 0.02);
-    const waterCapW = 450 + Math.round(Math.max(0, 24 - localTemp) * 3.5);
-    // 3. Хладагентное охлаждение (Хладагент + 25 EU/с)
-    const cryoReady = Boolean(st.hasCryoCooling && st.coolingLevel === 'cryo' && (st.coolantKg || 0) > 0.02);
-    const cryoCapW = 2800 + Math.round(Math.max(0, 24 - localTemp) * 6.0);
-
-    let activeCooling = 'air', coolingCapW = airCapW, extraCoolingEu = 0;
-    if (cryoReady) { activeCooling = 'cryo'; coolingCapW = cryoCapW; extraCoolingEu = 25; }
-    else if (waterReady) { activeCooling = 'water'; coolingCapW = waterCapW; }
-
-    const baseEu = st.kind === 'research_computer' ? 10 : 2;
-    const demandEu = count > 0 || st.kind === 'research_computer' ? (baseEu + (spec ? count * spec.euPerSec : 0) + extraCoolingEu) : 0;
-    const throttleRatio = heatW <= 0 ? 1 : Math.min(1, coolingCapW / heatW);
-    const effectiveHz = st.powered ? Math.floor(rawHz * throttleRatio) : 0;
-    const overheated = heatW > coolingCapW + 0.1;
-
-    const metrics = {
-      localTemp: Number(localTemp.toFixed(1)), count, spec, rawHz, effectiveHz, heatW,
-      activeCooling, coolingCapW, airCapW, waterCapW, cryoCapW,
-      throttleRatio: Number(throttleRatio.toFixed(3)), throttlePct: Math.round(throttleRatio * 100),
-      overheated, demandEu: Number(demandEu.toFixed(1)),
-    };
-    st.computeMetrics = metrics;
-    return metrics;
-  }
-
-  updateComputeCooling(st, gameHours, world, time) {
-    if (!st.powered || (st.cpuCount || 0) <= 0) return;
-    const localT = this.getLocalTempAtStructure(st, world, time);
-    const m = this.getComputeNodeMetrics(st, localT);
-    if (m.activeCooling === 'water' && m.heatW > 0) {
-      const useL = (m.heatW / 100) * 0.45 * gameHours;
-      st.waterLiters = Math.max(0, Number(((st.waterLiters || 0) - useL).toFixed(3)));
-      if (st.waterLiters <= 0.01) { st.waterLiters = 0; st.waterType = 'none'; }
-    } else if (m.activeCooling === 'cryo' && m.heatW > 0) {
-      const useKg = (m.heatW / 400) * 0.18 * gameHours;
-      st.coolantKg = Math.max(0, Number(((st.coolantKg || 0) - useKg).toFixed(3)));
-    }
-  }
-
-  installCoolingUpgrade(st, mode, inventory) {
-    const upg = COOLING_UPGRADES[mode];
-    if (!upg || !STRUCTURE_DEFS[st?.kind]?.isComputeNode) return { ok: false, error: 'Недоступно.' };
-    if ((mode === 'water' && st.hasWaterCooling) || (mode === 'cryo' && st.hasCryoCooling)) return { ok: false, error: 'Уже установлено.' };
-    if (!inventory.consumeIngredients(upg.ingredients)) return { ok: false, error: 'Недостаточно материалов для модуля охлаждения!' };
-    if (mode === 'water') st.hasWaterCooling = true;
-    if (mode === 'cryo') st.hasCryoCooling = true;
-    st.coolingLevel = mode;
-    for (const [id, amount] of Object.entries(upg.ingredients)) st.invested.push({ id, amount, tag: `cool_${mode}` });
-    return { ok: true, name: upg.name };
-  }
-
-  getBaseResearchCapsules(computerSt) {
-    if (!computerSt?.built) return [];
-    return this.getBaseStructures(computerSt).filter(s => s.built && s.kind === 'research_capsule');
-  }
-
-  updateCargoDronePad(pad, gameDt) {
-    if (!pad.powered || !pad.targetPadId || pad.enabled === false) return;
-    const target = this.findById(pad.targetPadId);
-    if (!target?.built || target.kind !== 'cargo_drone_pad' || target.id === pad.id) return;
-
-    if (pad.cargoInFlight) {
-      pad.cargoFlightTimerSec = Math.max(0, (pad.cargoFlightTimerSec || 0) - gameDt);
-      if (pad.cargoFlightTimerSec <= 0) {
-        const cargo = pad.cargoInFlight;
-        let delivered = false;
-        for (let i = 0; i < 25; i++) {
-          const o = target.slots[`s_${i}`];
-          if (o && o.id === cargo.id && CATALOG[cargo.id]?.unit === 'кг') { o.amount = Number((o.amount + cargo.amount).toFixed(4)); delivered = true; break; }
-        }
-        if (!delivered) {
-          for (let i = 0; i < 25; i++) if (!target.slots[`s_${i}`]) { target.slots[`s_${i}`] = { ...cargo }; delivered = true; break; }
-        }
-        if (delivered) pad.cargoInFlight = null;
-      }
-      return;
-    }
-
-    for (let i = 0; i < 25; i++) {
-      const k = `s_${i}`, obj = pad.slots[k];
-      if (!obj || obj.amount <= 0.001) continue;
-      pad.cargoInFlight = { ...obj };
-      delete pad.slots[k];
-      const distM = Math.max(10, Math.hypot(target.x - pad.x, target.y - pad.y));
-      pad.cargoFlightTimerSec = Math.max(60, Math.round((distM / (50 / 3.6)) * (CONFIG.GAME_TIME_SCALE || 12)));
-      break;
-    }
-  }
-
-  updateAutoResearchNodes(gameDt, research, powerGrid, world, time, onLog = null) {
-    const gameMin = gameDt / 60;
-    if (gameMin <= 0) return;
-    const autoEff = research.getAutoResearchEfficiency();
-
-    for (const st of this.structures) {
-      if (!st.built || !st.activeAutoResearchId) continue;
-      const isAi = st.kind === 'ai_core', isPc = st.kind === 'research_computer';
-      if (!isAi && !isPc) continue;
-
-      const bpId = st.activeAutoResearchId, node = research.getNode(bpId);
-      if (!node || research.isUnlocked(bpId)) { st.activeAutoResearchId = null; st.autoPauseReason = ''; continue; }
-
-      const effMult = isAi ? 1.0 : autoEff;
-      if (effMult <= 0 || !st.powered) { st.autoPauseReason = !st.powered ? 'Нет EU' : 'Нет Автоисследования'; continue; }
-
-      const cl = powerGrid.getComputeClusterFor(st, this, world, time);
-      const minHz = node.minHz || 1;
-      if (cl.effectiveHz < minHz) { st.autoPauseReason = `Нужно ≥ ${minHz} Бит/сек (есть ${cl.effectiveHz})`; continue; }
-
-      const caps = this.getBaseResearchCapsules(st);
-      if (!caps.length) { st.autoPauseReason = 'Нет Исслед. капсулы в базе'; continue; }
-
-      st.autoByteAcc = (st.autoByteAcc || 0) + gameMin;
-      const wholeMins = Math.floor(st.autoByteAcc);
-      if (wholeMins < 1) continue;
-      st.autoByteAcc -= wholeMins;
-
-      const wantBytes = Math.max(1, Math.floor(cl.effectiveHz * effMult)) * wholeMins;
-      const res = research.advanceComputerResearchStep(bpId, wantBytes, caps);
-      if (res.finished) {
-        st.activeAutoResearchId = null; st.autoPauseReason = ''; st.autoByteAcc = 0;
-        onLog?.(`${isAi ? 'ИИ-Ядро' : 'Автоисследование'}: изучена технология «${node.name}»!`);
-      } else if (res.paused) {
-        const mName = CATALOG[res.missingId]?.name || res.missingId || 'ресурс';
-        st.autoPauseReason = `Пауза: нет «${mName}» в капсуле`;
-      } else {
-        st.autoPauseReason = '';
-      }
-    }
-  }
-
-  decontaminateInventory(st, inventory) {
-    if (!st?.built || st.kind !== 'decon_station') return { ok: false, error: 'Станция не построена.' };
-    if (!st.powered) return { ok: false, error: 'Станции дезактивации нужно 18 EU/с!' };
-    if (st.waterType !== 'clean' || (st.waterLiters || 0) < 0.5) return { ok: false, error: 'Залейте Чистую воду (≥0.5 л)!' };
-    let cleaned = 0;
-    for (const obj of Object.values(inventory.slots)) {
-      if (!obj || !(obj.radLevel > 0) || st.waterLiters < 0.5) continue;
-      delete obj.radLevel; st.waterLiters = Number(Math.max(0, st.waterLiters - 0.5).toFixed(2)); cleaned++;
-    }
-    if (st.waterLiters <= 0.01) { st.waterLiters = 0; st.waterType = 'none'; }
-    return cleaned > 0 ? { ok: true, cleaned } : { ok: false, error: 'В инвентаре нет радиоактивных предметов.' };
-  }
-
-  placeTunnelProjection(domeA, domeB) {
-    if (!domeA?.built || !domeB?.built || domeA.kind !== 'dome' || domeB.kind !== 'dome' || domeA.id === domeB.id) return { ok: false, error: 'Выберите два разных построенных купола!' };
-    if (this.tunnels.some(t => (t.fromDomeId === domeA.id && t.toDomeId === domeB.id) || (t.fromDomeId === domeB.id && t.toDomeId === domeA.id))) return { ok: false, error: 'Эти купола уже соединены тоннелем.' };
-    const gapM = Math.hypot(domeB.x - domeA.x, domeB.y - domeA.y) - domeA.radius - domeB.radius;
-    if (gapM > 18) return { ok: false, error: `Слишком далеко между стенами (${gapM.toFixed(1)} м, макс. 18 м).` };
-    const angA = Math.atan2(domeB.y - domeA.y, domeB.x - domeA.x), angB = angA + Math.PI;
-    const ax = domeA.x + Math.cos(angA) * domeA.radius, ay = domeA.y + Math.sin(angA) * domeA.radius;
-    const bx = domeB.x + Math.cos(angB) * domeB.radius, by = domeB.y + Math.sin(angB) * domeB.radius;
-    const lengthM = Math.max(1.5, Number(Math.hypot(bx - ax, by - ay).toFixed(1)));
-    const tunnel = { id: `tun_${tunnelSeq++}`, fromDomeId: domeA.id, toDomeId: domeB.id, angA, angB, ax, ay, bx, by, lengthM, widthM: 1.6, built: false, needIronKg: Number((lengthM * 0.8).toFixed(1)), needChitinKg: Number((lengthM * 0.3).toFixed(1)), climateOn: true, targetTemp: 21, lightOn: true };
-    this.tunnels.push(tunnel);
-    return { ok: true, tunnel };
-  }
-
-  findTunnelById(id) { return this.tunnels.find(t => t.id === id) || null; }
-
-  buildTunnel(tunnelId, inventory) {
-    const t = this.findTunnelById(tunnelId);
-    if (!t || t.built) return { ok: false, error: 'Тоннель уже построен.' };
-    if (!inventory.consumeIngredients({ iron_ingot: t.needIronKg, chitin: t.needChitinKg })) return { ok: false, error: `Нужно: ${t.needIronKg} кг железа и ${t.needChitinKg} кг хитина.` };
-    t.built = true;
-    const dA = this.findById(t.fromDomeId), dB = this.findById(t.toDomeId);
-    if (dA && !dA.entrances.some(a => angleDiff(a, t.angA) < 0.35)) dA.entrances.push(t.angA);
-    if (dB && !dB.entrances.some(a => angleDiff(a, t.angB) < 0.35)) dB.entrances.push(t.angB);
-    return { ok: true, tunnel: t };
-  }
-
-  removeTunnel(tunnelId, inventory, world, currentGameHour, playerPos) {
-    const idx = this.tunnels.findIndex(t => t.id === tunnelId);
-    if (idx === -1) return null;
-    const t = this.tunnels[idx];
-    if (t.built && inventory) {
-      for (const [id, amt] of [['iron_ingot', Number((t.needIronKg * 0.8).toFixed(1))], ['chitin', Number((t.needChitinKg * 0.8).toFixed(1))]]) {
-        if (amt > 0.05 && !inventory.addItem(id, amt)) world?.addLootDrop({ x: playerPos.x, y: playerPos.y, kind: 'loose', entries: [{ id, amount: amt }], createdHour: currentGameHour });
-      }
-    }
-    this.tunnels.splice(idx, 1);
-    return t;
-  }
-
-  getTunnelContaining(x, y) {
-    for (const t of this.tunnels) {
-      if (!t.built) continue;
-      const ex = t.bx - t.ax, ey = t.by - t.ay, proj = ((x - t.ax) * ex + (y - t.ay) * ey) / (ex * ex + ey * ey || 1);
-      if (proj < -0.08 || proj > 1.08) continue;
-      const cx = t.ax + ex * Math.max(0, Math.min(1, proj)), cy = t.ay + ey * Math.max(0, Math.min(1, proj));
-      if (Math.hypot(x - cx, y - cy) <= t.widthM * 0.5 + 0.15) return t;
-    }
-    return null;
-  }
-
-  getDomeContaining(x, y) { for (const s of this.structures) if (s.built && isDomeKind(s.kind) && Math.hypot(x - s.x, y - s.y) <= s.radius - 0.15) return s; return null; }
-
-  isInStormShield(x, y) {
-    for (const s of this.structures) {
-      if (s.built && s.kind === 'storm_shield' && s.powered && s.enabled !== false) {
-        if (Math.hypot(x - s.x, y - s.y) <= (STRUCTURE_DEFS.storm_shield?.shieldRadiusM || 28)) return s;
-      }
-    }
-    return null;
-  }
-
-  isProtectedFromWindAndStorm(x, y, windAngleRad = null) {
-    if (this.getDomeContaining(x, y) || this.getTunnelContaining(x, y) || this.isInStormShield(x, y)) return { protected: true, windReduction: 1.0 };
-    let bestRed = 0;
-    for (const s of this.structures) {
-      if (!s.built) continue;
-      const def = STRUCTURE_DEFS[s.kind];
-      if (!def?.windBlockRadius) continue;
-      const r = def.windBlockRadius || 10.0, dx = x - s.x, dy = y - s.y, d = Math.hypot(dx, dy);
-      if (d > r) continue;
-      if (d <= 2.2 || windAngleRad === null) { bestRed = Math.max(bestRed, def.windReduction || 0.85); continue; }
-      const wx = Math.cos(windAngleRad), wy = Math.sin(windAngleRad), wallRad = ((s.rotationDeg || 0) * Math.PI) / 180;
-      const cross = Math.abs(-Math.sin(wallRad) * wx + Math.cos(wallRad) * wy);
-      if (d <= 2.2 + (r - 2.2) * Math.max(0.15, cross) && ((dx / d) * wx + (dy / d) * wy) >= 0.15) {
-        bestRed = Math.max(bestRed, Number(((def.windReduction || 0.85) * Math.max(0.45, cross)).toFixed(2)));
-      }
-    }
-    return { protected: bestRed >= 0.35, windReduction: bestRed };
-  }
-
-  getEnvironmentEffectsAt(x, y, ambientTemp, windAngleRad = null) {
-    const C = CONFIG.CAMPFIRE, L = CONFIG.LIGHT || { CAMPFIRE_MAX_LIGHT: 0.45, LAMP_MAX_LIGHT: 0.50, UV_LAMP_MAX_LIGHT: 1.00 };
-    let tempBonus = 0, lightBonus = 0, standingOnFire = false, overrideTemp = null, inDome = null, airPurified = false, underCanopy = false;
-    const windProt = this.isProtectedFromWindAndStorm(x, y, windAngleRad);
-
-    for (const s of this.structures) {
-      if (!s.built) continue;
-      const def = STRUCTURE_DEFS[s.kind], dist = Math.hypot(x - s.x, y - s.y);
-      if ((s.kind === 'campfire' || s.kind === 'furnace') && s.lit && s.fuelKg > 0) {
-        if (s.kind === 'campfire' && dist < C.BURN_CONTACT_RADIUS_M) { standingOnFire = true; tempBonus += 26; lightBonus = Math.max(lightBonus, L.CAMPFIRE_MAX_LIGHT); }
-        else {
-          if (dist <= C.HEAT_RADIUS_M) { const t = 1 - dist / C.HEAT_RADIUS_M; tempBonus += 24 * t * t; }
-          if (dist <= C.LIGHT_RADIUS_M) lightBonus = Math.max(lightBonus, Math.min(L.CAMPFIRE_MAX_LIGHT, (1 - dist / C.LIGHT_RADIUS_M) * 0.72));
-        }
-      } else if (def?.isCanopy) { if (dist <= (def.shelterRadius || s.radius + 0.2)) underCanopy = true; }
-      else if (s.kind === 'electric_lamp' && s.lampOn && s.powered && dist <= CONFIG.ENERGY.LAMP_LIGHT_RADIUS_M) lightBonus = Math.max(lightBonus, Math.min(L.LAMP_MAX_LIGHT, (1 - dist / CONFIG.ENERGY.LAMP_LIGHT_RADIUS_M) * 0.85));
-      else if (s.kind === 'uv_lamp' && s.lampOn && s.powered && dist <= (CONFIG.ENERGY.UV_LAMP_LIGHT_RADIUS_M || 5.5)) lightBonus = Math.max(lightBonus, Math.min(L.UV_LAMP_MAX_LIGHT, (1 - dist / 5.5) * 1.65));
-      else if (s.kind === 'storm_shield' && s.powered && s.enabled !== false && dist <= (def?.shieldRadiusM || 28)) {
-        underCanopy = true;
-      } else if (isDomeKind(s.kind) && dist <= s.radius - 0.15) {
-        inDome = s;
-        if (s.powered && s.lightOn) lightBonus = Math.max(lightBonus, L.LAMP_MAX_LIGHT);
-        const modClim = this.getDomeModuleClimateInfo(s, ambientTemp);
-        overrideTemp = modClim.overrideTemp !== null ? modClim.overrideTemp : ((s.powered && s.climateOn) ? (s.targetTemp ?? 21) : Math.max(12, Math.min(34, ambientTemp)));
-        if (s.powered && s.hasVentilation && s.ventOn && (s.filterIntegrity || 0) > 0) airPurified = true;
-      } else if (s.kind === 'survival_pod' && dist <= s.radius && (s.powered || (s.podEnergyEu || 0) > 10)) {
-        inDome = s; lightBonus = Math.max(lightBonus, L.LAMP_MAX_LIGHT); overrideTemp = 21;
-        if ((s.filterIntegrity || 0) > 0) airPurified = true;
-      }
-    }
-
-    if (!inDome) {
-      const tun = this.getTunnelContaining(x, y);
-      if (tun) {
-        const dA = this.findById(tun.fromDomeId), dB = this.findById(tun.toDomeId), tp = Boolean(dA?.powered || dB?.powered);
-        inDome = tun;
-        if (tp && tun.lightOn) lightBonus = Math.max(lightBonus, L.LAMP_MAX_LIGHT);
-        overrideTemp = (tp && tun.climateOn) ? (tun.targetTemp ?? 21) : Math.max(12, Math.min(34, ambientTemp));
-        if (tp && (dA?.hasVentilation || dB?.hasVentilation)) airPurified = true;
-      }
-    }
-
-    return { tempBonus: Math.min(75, tempBonus), lightBonus: Number(lightBonus.toFixed(3)), standingOnFire, overrideTemp, inDome, airPurified, underCanopy, windReduction: windProt.windReduction, protectedFromStorm: windProt.protected };
-  }
-
-  constrainMovementByDomes(oldX, oldY, newX, newY) {
-    let rx = newX, ry = newY;
-    const doorHalfArc = CONFIG.DOME?.DOOR_HALF_ARC ?? 0.34;
-    for (const s of this.structures) {
-      if (!s.built || !isDomeKind(s.kind)) continue;
-      const oldD = Math.hypot(oldX - s.x, oldY - s.y), newD = Math.hypot(rx - s.x, ry - s.y), wallR = s.radius;
-      if (!((oldD < wallR - 0.2 && newD >= wallR - 0.25) || (oldD > wallR + 0.2 && newD <= wallR + 0.25))) continue;
-      const angle = Math.atan2(ry - s.y, rx - s.x);
-      if (!(s.entrances || [Math.PI / 2]).some(da => angleDiff(angle, da) <= doorHalfArc)) {
-        const clR = oldD < wallR ? wallR - 0.28 : wallR + 0.28;
-        rx = s.x + Math.cos(angle) * clR; ry = s.y + Math.sin(angle) * clR;
-      }
-    }
-    return { x: rx, y: ry };
-  }
-
-  applyBarrelUpgrade(barrel, key = 'funnel') { const u = getBarrelUpgradeDef(barrel, key); if (!u?.available) return null; barrel.hasFunnel = true; return { key: 'funnel' }; }
-
-  removeBarrelUpgrade(barrel, key = 'funnel', { inventory, world, currentGameHour } = {}) {
-    const u = getBarrelUpgradeDef(barrel, key);
-    if (!u?.removable) return null;
-    barrel.hasFunnel = false;
-    const refunded = [];
-    for (const [id, amt] of Object.entries(u.ingredients)) {
-      const c = CATALOG[id], back = (c && (c.unit === 'шт' || c.unit === 'м')) ? Math.max(1, Math.floor(amt * 0.8)) : Number((amt * 0.8).toFixed(2));
-      if (back > 0 && inventory) { if (!inventory.addItem(id, back)) world?.addLootDrop({ x: barrel.x, y: barrel.y, kind: 'loose', entries: [{ id, amount: back }], createdHour: currentGameHour }); refunded.push({ id, amount: back }); }
-    }
-    return { key: 'funnel', refunded };
-  }
-
-  applyDomeUpgrade(dome, upgradeKey, opts = {}) {
-    const u = getDomeUpgradeDef(dome, upgradeKey);
-    if (!u?.available) return null;
-    let tag = u.key, createdSocket = null;
-    if (u.key === 'add_socket') {
-      dome.sockets = dome.sockets || [];
-      const ang = Number.isFinite(opts.angle) ? opts.angle : this.pickNextWallAngle(dome, [-Math.PI / 2 + 0.42, -Math.PI / 2 - 0.42, 0, Math.PI, Math.PI / 4, 3 * Math.PI / 4, -Math.PI / 4, -3 * Math.PI / 4]);
-      createdSocket = { id: `sock_${socketSeq++}`, domeId: dome.id, angle: ang, label: `Розетка ${dome.sockets.length + 1}`, powered: false, gridStats: null };
-      dome.sockets.push(createdSocket); tag = createdSocket.id;
-    } else if (['air_conditioner', 'wall_stove', 'heat_generator'].includes(u.key)) {
-      dome.wallModules = dome.wallModules || [];
-      const ang = Number.isFinite(opts.angle) ? opts.angle : this.pickNextWallAngle(dome, [0, Math.PI, -Math.PI / 4, 3 * Math.PI / 4, Math.PI / 4, -3 * Math.PI / 4]);
-      const mod = {
-        id: `wm_${wallModSeq++}`, domeId: dome.id, kind: u.key, label: u.name, angle: ang,
-        targetTemp: dome.targetTemp ?? 21, enabled: true, mode: 'auto', coolantKg: 0,
-        lit: false, fuelKg: 0, fuelType: u.key === 'heat_generator' ? 'biofuel' : 'wood',
-        activeNow: false, demandEu: 0,
-      };
-      dome.wallModules.push(mod); tag = mod.id;
-    } else if (u.key === 'add_entrance') dome.entrances.push(this.pickNextWallAngle(dome, [Math.PI / 2, -Math.PI / 2, 0, Math.PI]));
-    else if (u.key === 'roof_solar') dome.roofSolarCount = (dome.roofSolarCount || 0) + 1;
-    else if (u.key === 'roof_funnel') dome.hasRoofFunnel = true;
-    else if (u.key === 'ventilation') dome.hasVentilation = true;
-    for (const [id, amount] of Object.entries(u.ingredients)) dome.invested.push({ id, amount, tag });
-    return { key: u.key, socket: createdSocket };
-  }
-
-  removeDomeUpgrade(dome, upgradeKey, { socketId = null, inventory, world, currentGameHour, powerGrid } = {}) {
-    const u = getDomeUpgradeDef(dome, upgradeKey);
-    if (!u?.removable) return null;
-    let tag = u.key;
-    if (u.key === 'add_socket') {
-      const idx = socketId ? (dome.sockets || []).findIndex(s => s.id === socketId) : (dome.sockets?.length || 0) - 1;
-      if (idx < 0) return null;
-      const [rem] = dome.sockets.splice(idx, 1); tag = rem.id;
-      if (powerGrid) powerGrid.removeCablesForEndpoint(rem.id, inventory, world, currentGameHour, getSocketWorldPos(dome, rem));
-    } else if (['air_conditioner', 'wall_stove', 'heat_generator'].includes(u.key)) {
-      const arr = dome.wallModules || [];
-      const idx = socketId ? arr.findIndex(m => m.id === socketId) : arr.findIndex(m => m.kind === u.key);
-      if (idx < 0) return null;
-      const [rem] = arr.splice(idx, 1); tag = rem.id;
-      if (inventory && rem.coolantKg > 0.05) inventory.addItem('coolant', Number(rem.coolantKg.toFixed(2)));
-      if (inventory && rem.fuelKg > 0.05 && rem.fuelType) inventory.addItem(rem.fuelType, Number(rem.fuelKg.toFixed(2)));
-    } else if (u.key === 'add_entrance') { if ((dome.entrances?.length || 1) <= 1) return null; dome.entrances.pop(); }
-    else if (u.key === 'roof_solar') { if ((dome.roofSolarCount || 0) <= 0) return null; dome.roofSolarCount -= 1; }
-    else if (u.key === 'roof_funnel') { dome.hasRoofFunnel = false; dome.waterLiters = 0; dome.waterType = 'none'; }
-    else if (u.key === 'ventilation') { dome.hasVentilation = false; dome.ventOn = false; dome.filterIntegrity = 0; }
-    const refunded = [];
-    for (const [id, amt] of Object.entries(u.ingredients)) {
-      const i = dome.invested.findIndex(e => e.tag === tag && e.id === id);
-      if (i !== -1) dome.invested.splice(i, 1);
-      const c = CATALOG[id], back = (c && (c.unit === 'шт' || c.unit === 'м')) ? Math.max(1, Math.floor(amt * 0.8)) : Number((amt * 0.8).toFixed(2));
-      if (back > 0 && inventory) { if (!inventory.addItem(id, back)) world?.addLootDrop({ x: dome.x, y: dome.y, kind: 'loose', entries: [{ id, amount: back }], createdHour: currentGameHour }); refunded.push({ id, amount: back }); }
-    }
-    return { key: u.key, refunded };
   }
 
   ensureStepDeliveries(st) {
@@ -1320,7 +636,8 @@ export class StructureManager {
       const cat = CATALOG[e.id], rec = RECIPES.find(r => r.output === e.id);
       if (cat?.isTool && rec) for (const [k, q] of Object.entries(rec.ingredients)) add(k, q * e.amount); else add(e.id, e.amount);
     }
-    if (st.hasFunnel) for (const [k, q] of Object.entries(BARREL_FUNNEL_UPGRADE.ingredients)) add(k, q);
+    if (st.hasBarrelFilter && st.slots?.mod?.id !== 'barrel_mod_filter') for (const [k, q] of Object.entries(BARREL_FILTER_UPGRADE.ingredients)) add(k, q);
+    else if (st.hasFunnel && !st.hasBarrelFilter) for (const [k, q] of Object.entries(BARREL_FUNNEL_UPGRADE.ingredients)) add(k, q);
     return Object.entries(raw).map(([id, a]) => {
       const d = CATALOG[id], b = (d?.unit === 'шт' || d?.unit === 'м') ? Math.max(1, Math.floor(a * 0.8)) : Number((a * 0.8).toFixed(2));
       return b > 0 ? { id, total: b, given: 0 } : null;
@@ -1361,11 +678,13 @@ export class StructureManager {
       powerGrid.removeCablesForStructure(stId, inventory, world, currentGameHour);
       for (const sk of (st.sockets || [])) powerGrid.removeCablesForEndpoint(sk.id, inventory, world, currentGameHour, getSocketWorldPos(st, sk));
     }
-    if (st.kind === 'dome') {
+    if (isDomeKind(st.kind)) {
       for (const t of this.tunnels.filter(x => x.fromDomeId === stId || x.toDomeId === stId)) this.removeTunnel(t.id, inventory, world, currentGameHour, { x: st.x, y: st.y });
     }
+    /* NO_DOUBLE_DROP_V1 */
+    this.syncMachineSlots(st);
     const stored = Object.values(st.slots || {}).filter(Boolean);
-    if (st.cpuType && st.cpuCount > 0) stored.push({ id: st.cpuType, amount: st.cpuCount });
+    if (st.kind !== 'server_rack' && st.cpuType && st.cpuCount > 0) stored.push({ id: st.cpuType, amount: st.cpuCount });
     if (st.hopper) for (const [k, a] of Object.entries(st.hopper)) if (a > 0.01) stored.push({ id: k, amount: Number(a.toFixed(2)) });
     const dropped = [];
     for (const item of stored) if (!inventory.addItem(item.id, item.amount, item.durability ?? null, item)) dropped.push(item);
@@ -1374,365 +693,10 @@ export class StructureManager {
     return st;
   }
 
-  // ===== СВЯЗНЫЙ ГРАФ «БАЗЫ» (BFS ≤ 15 м) И АВТО-ПИТАНИЕ ПРИ ДЛИТЕЛЬНОМ ОЖИДАНИИ =====
-
-  getBaseLinkDistance(a, b) {
-    const centerDist = Math.hypot(a.x - b.x, a.y - b.y);
-    const domePad = (a.kind === 'dome' ? (a.radius || 0) : 0) + (b.kind === 'dome' ? (b.radius || 0) : 0);
-    return Math.max(0, centerDist - domePad);
-  }
-
-  getBaseStructures(rootStOrId, maxLinkDistM = CONFIG.BASE?.LINK_DISTANCE_M ?? 15) {
-    const root = typeof rootStOrId === 'string' ? this.findById(rootStOrId) : rootStOrId;
-    if (!root || !root.built) return [];
-
-    const built = this.structures.filter(s => s.built);
-    const visited = new Set([root.id]);
-    const result = [root];
-    const queue = [root];
-
-    // Построенные герметичные тоннели связывают купола в единую базу
-    const tunnelAdj = new Map();
-    for (const t of (this.tunnels || [])) {
-      if (!t.built) continue;
-      if (!tunnelAdj.has(t.fromDomeId)) tunnelAdj.set(t.fromDomeId, []);
-      if (!tunnelAdj.has(t.toDomeId)) tunnelAdj.set(t.toDomeId, []);
-      tunnelAdj.get(t.fromDomeId).push(t.toDomeId);
-      tunnelAdj.get(t.toDomeId).push(t.fromDomeId);
-    }
-
-    while (queue.length > 0) {
-      const cur = queue.shift();
-      for (const other of built) {
-        if (visited.has(other.id)) continue;
-        const linkedByTunnel = tunnelAdj.get(cur.id)?.includes(other.id);
-        if (linkedByTunnel || this.getBaseLinkDistance(cur, other) <= maxLinkDistM) {
-          visited.add(other.id);
-          result.push(other);
-          queue.push(other);
-        }
-      }
-    }
-    return result;
-  }
-
-  findBaseRootNear(x, y, maxDistM = CONFIG.BASE?.LINK_DISTANCE_M ?? 15) {
-    const built = this.structures.filter(s => s.built);
-    let bestShelter = null, bestShelterDist = Infinity;
-    let bestAny = null, bestAnyDist = Infinity;
-    for (const s of built) {
-      const rawD = Math.hypot(s.x - x, s.y - y);
-      const d = s.kind === 'dome' ? Math.max(0, rawD - (s.radius || 0)) : rawD;
-      if (d > maxDistM) continue;
-      const def = STRUCTURE_DEFS[s.kind];
-      if (def?.isShelter || def?.isSpawnPoint) {
-        if (d < bestShelterDist) { bestShelterDist = d; bestShelter = s; }
-      }
-      if (d < bestAnyDist) { bestAnyDist = d; bestAny = s; }
-    }
-    return bestShelter || bestAny;
-  }
-
-  isBaseFoodStorage(st) {
-    if (!st?.built || !st.slots) return false;
-    const def = STRUCTURE_DEFS[st.kind];
-    return Boolean(def?.storageSlots && !def?.isVehicle);
-  }
-
-  isBaseWaterTank(st) {
-    if (!st?.built) return false;
-    if (st.kind === 'wooden_barrel' || st.kind === 'metal_cistern') return true;
-    if (st.kind === 'dome' && st.hasRoofFunnel) return true;
-    if (st.kind === 'water_purifier' && st.waterType === 'clean') return true;
-    return false;
-  }
-
-  getBaseEdibleSummary(rootStOrId, inventory = null, maxLinkDistM = CONFIG.BASE?.LINK_DISTANCE_M ?? 15) {
-    const baseStructures = this.getBaseStructures(rootStOrId, maxLinkDistM);
-    const invSummary = inventory ? inventory.getEdibleSummary() : { safeKcal: 0, totalKcal: 0, safeMl: 0, totalMl: 0 };
-
-    let baseSafeKcal = 0, baseTotalKcal = 0, baseSafeMl = 0, baseTotalMl = 0;
-    let storageCount = 0, tankCount = 0;
-
-    const scanSlotObj = (obj) => {
-      if (!obj) return;
-      const def = CATALOG[obj.id];
-      if (!def) return;
-      if (def.isFreezeCapsule && obj.capsuleSlots) {
-        for (const sub of Object.values(obj.capsuleSlots)) scanSlotObj(sub);
-        return;
-      }
-      if (def.isDish || def.isCanned) {
-        if (def.isCanned && obj.lidBurst) return;
-        const k = obj.dishKcal ?? def.defaultKcal ?? (def.isCanned ? 1150 : 1200);
-        const ml = obj.dishMl ?? def.defaultMl ?? (def.isCanned ? 200 : 300);
-        baseTotalKcal += k; baseSafeKcal += k;
-        baseTotalMl += ml; baseSafeMl += ml;
-        return;
-      }
-      if (def.eat?.kcalPerKg) {
-        const k = obj.amount * def.eat.kcalPerKg;
-        baseTotalKcal += k;
-        if (!def.eat.toxPerKg) baseSafeKcal += k;
-      }
-      if (def.eat?.mlPerKg) {
-        const ml = obj.amount * def.eat.mlPerKg;
-        baseTotalMl += ml;
-        if (!def.eat.toxPerKg) baseSafeMl += ml;
-      }
-      if (def.isLiquidContainer && !def.isSlimeContainer && (obj.waterLiters || 0) > 0.005) {
-        if (obj.waterType === 'clean' || obj.waterType === 'dirty') {
-          const ml = obj.waterLiters * 1000;
-          baseTotalMl += ml;
-          if (obj.waterType === 'clean') baseSafeMl += ml;
-        }
-      }
-    };
-
-    for (const st of baseStructures) {
-      if (this.isBaseFoodStorage(st)) {
-        storageCount++;
-        for (const obj of Object.values(st.slots || {})) scanSlotObj(obj);
-      }
-      if (this.isBaseWaterTank(st)) {
-        tankCount++;
-        if ((st.waterLiters || 0) > 0.005 && (st.waterType === 'clean' || st.waterType === 'dirty')) {
-          const ml = st.waterLiters * 1000;
-          baseTotalMl += ml;
-          if (st.waterType === 'clean') baseSafeMl += ml;
-        }
-      }
-    }
-
-    baseSafeKcal = Math.round(baseSafeKcal);
-    baseTotalKcal = Math.round(baseTotalKcal);
-    baseSafeMl = Math.round(baseSafeMl);
-    baseTotalMl = Math.round(baseTotalMl);
-
-    return {
-      baseStructures,
-      structureCount: baseStructures.length,
-      storageCount,
-      tankCount,
-      invSafeKcal: invSummary.safeKcal,
-      invTotalKcal: invSummary.totalKcal,
-      invSafeMl: invSummary.safeMl,
-      invTotalMl: invSummary.totalMl,
-      baseSafeKcal,
-      baseTotalKcal,
-      baseSafeMl,
-      baseTotalMl,
-      safeKcal: invSummary.safeKcal + baseSafeKcal,
-      totalKcal: invSummary.totalKcal + baseTotalKcal,
-      safeMl: invSummary.safeMl + baseSafeMl,
-      totalMl: invSummary.totalMl + baseTotalMl,
-    };
-  }
-
-  autoConsumeBaseForWait(player, rootStOrId, maxLinkDistM = CONFIG.BASE?.LINK_DISTANCE_M ?? 15) {
-    const P = CONFIG.PLAYER;
-    const inv = player?.inventory;
-    if (!player || !inv) return { eatenKcal: 0, drunkMl: 0 };
-
-    const baseStructures = this.getBaseStructures(rootStOrId, maxLinkDistM);
-    const slotRefs = [];
-    const tanks = [];
-
-    const pushSlotRef = (container, key, priority, isInv) => {
-      const obj = container[key];
-      if (!obj || obj.amount <= 0.0001) return;
-      const def = CATALOG[obj.id];
-      if (!def) return;
-      if (def.isFreezeCapsule && obj.capsuleSlots) {
-        const capActive = obj.active !== false && (obj.chargeEu ?? 0) > 0.01 && (obj.coolantCharge ?? 0) > 0.01;
-        const capPrio = capActive ? (isInv ? 3 : 4) : (isInv ? 0 : 1);
-        for (const ck of Object.keys(obj.capsuleSlots)) {
-          if (obj.capsuleSlots[ck]) {
-            slotRefs.push({ container: obj.capsuleSlots, key: ck, priority: capPrio, isInv });
-          }
-        }
-        return;
-      }
-      slotRefs.push({ container, key, priority, isInv });
-    };
-
-    // 1. Инвентарь игрока (сетка, пояс и Замораживающие капсулы)
-    for (const sid of Object.keys(inv.slots)) {
-      if (sid.startsWith('grid-') || sid.startsWith('belt-')) {
-        pushSlotRef(inv.slots, sid, 0, true);
-      }
-    }
-
-    // 2. Все хранилища и резервуары воды связной базы (BFS ≤ 15 м)
-    for (const st of baseStructures) {
-      if (this.isBaseFoodStorage(st)) {
-        const tier = this.getActiveStorageTier(st);
-        const prio = tier === 'none' ? 1 : tier === 'cold' ? 2 : 3;
-        for (const sk of Object.keys(st.slots || {})) {
-          pushSlotRef(st.slots, sk, prio, false);
-        }
-      }
-      if (this.isBaseWaterTank(st)) {
-        tanks.push(st);
-      }
-    }
-
-    let eatenKcal = 0, drunkMl = 0;
-
-    // --- Авто-питание (калории) ---
-    let needKcal = P.MAX_HUNGER - player.hunger;
-    if (needKcal > 15) {
-      const foodRefs = slotRefs.filter(r => {
-        const o = r.container[r.key];
-        return o && o.amount > 0.0005 && CATALOG[o.id]?.eat?.kcalPerKg;
-      });
-      // Сначала безопасная еда (сначала незамороженная / ближе к порче), затем — токсичная с наименьшим toxPerKg
-      foodRefs.sort((a, b) => {
-        const oa = a.container[a.key], ob = b.container[b.key];
-        const da = CATALOG[oa.id], db = CATALOG[ob.id];
-        const toxA = da.eat.toxPerKg || 0, toxB = db.eat.toxPerKg || 0;
-        if ((toxA > 0) !== (toxB > 0)) return toxA > 0 ? 1 : -1;
-        if (toxA > 0 && toxB > 0 && toxA !== toxB) return toxA - toxB;
-        if (a.priority !== b.priority) return a.priority - b.priority;
-        return (ob.spoilPct || 0) - (oa.spoilPct || 0);
-      });
-
-      for (const ref of foodRefs) {
-        if (needKcal <= 5) break;
-        const obj = ref.container[ref.key], def = obj && CATALOG[obj.id];
-        if (!obj || !def?.eat?.kcalPerKg) continue;
-        if (!obj || !def?.eat?.kcalPerKg) continue;
-        if (def.isDish || def.isCanned) {
-          if (def.isCanned && obj.lidBurst) continue;
-          const k = obj.dishKcal ?? def.defaultKcal ?? (def.isCanned ? 1150 : 1200);
-          const ml = obj.dishMl ?? def.defaultMl ?? (def.isCanned ? 200 : 300);
-          player.hunger = Math.min(P.MAX_HUNGER, player.hunger + k);
-          player.thirst = Math.min(P.MAX_THIRST, player.thirst + ml);
-          eatenKcal += k; drunkMl += ml;
-          needKcal = P.MAX_HUNGER - player.hunger;
-          delete ref.container[ref.key];
-          continue;
-        }
-        const takeKg = Number(Math.min(obj.amount, needKcal / def.eat.kcalPerKg).toFixed(4));
-        if (takeKg <= 0.0005) continue;
-        const gainKcal = takeKg * def.eat.kcalPerKg;
-        player.hunger = Math.min(P.MAX_HUNGER, player.hunger + gainKcal);
-        if (def.eat.mlPerKg) player.thirst = Math.min(P.MAX_THIRST, player.thirst + takeKg * def.eat.mlPerKg);
-        if (def.eat.toxPerKg) player.toxicity += takeKg * def.eat.toxPerKg;
-        eatenKcal += gainKcal;
-        needKcal = P.MAX_HUNGER - player.hunger;
-        if (Math.abs(takeKg - obj.amount) < 0.0005) delete ref.container[ref.key];
-        else obj.amount = Number((obj.amount - takeKg).toFixed(4));
-      }
-    }
-
-    // --- Авто-питьё (вода) ---
-    let needMl = P.MAX_THIRST - player.thirst;
-    if (needMl > 15) {
-      const drinkFromTank = (st, expectedType) => {
-        if (needMl <= 5 || st.waterType !== expectedType || (st.waterLiters || 0) <= 0.005) return;
-        const takeL = Number(Math.min(st.waterLiters, needMl / 1000).toFixed(4));
-        if (takeL <= 0.001) return;
-        st.waterLiters = Number(Math.max(0, st.waterLiters - takeL).toFixed(3));
-        if (st.waterLiters <= 0.005) { st.waterLiters = 0; st.waterType = 'none'; }
-        const gainMl = takeL * 1000;
-        player.thirst = Math.min(P.MAX_THIRST, player.thirst + gainMl);
-        if (expectedType === 'dirty') player.toxicity += takeL * CONFIG.WATER.DIRTY_TOX_PER_L;
-        drunkMl += gainMl;
-        needMl = P.MAX_THIRST - player.thirst;
-      };
-
-      const drinkFromContainers = (expectedType, fromBaseFirst) => {
-        const list = slotRefs.filter(r => {
-          const o = r.container[r.key], d = o && CATALOG[o.id];
-          return d?.isLiquidContainer && !d.isSlimeContainer && o.waterType === expectedType && (o.waterLiters || 0) > 0.005;
-        });
-        list.sort((a, b) => (fromBaseFirst ? (a.isInv ? 1 : 0) - (b.isInv ? 1 : 0) : (a.isInv ? 0 : 1) - (b.isInv ? 0 : 1)));
-        for (const ref of list) {
-          if (needMl <= 5) break;
-          const obj = ref.container[ref.key];
-          if (!obj || (obj.waterLiters || 0) <= 0.005) continue;
-          const takeL = Number(Math.min(obj.waterLiters, needMl / 1000).toFixed(4));
-          if (takeL <= 0.001) continue;
-          obj.waterLiters = Number(Math.max(0, obj.waterLiters - takeL).toFixed(3));
-          if (obj.waterLiters <= 0.005) { obj.waterLiters = 0; obj.waterType = 'none'; }
-          const gainMl = takeL * 1000;
-          player.thirst = Math.min(P.MAX_THIRST, player.thirst + gainMl);
-          if (expectedType === 'dirty') player.toxicity += takeL * CONFIG.WATER.DIRTY_TOX_PER_L;
-          drunkMl += gainMl;
-          needMl = P.MAX_THIRST - player.thirst;
-        }
-      };
-
-      // 1. Чистая вода из резервуаров базы (цистерны, бочки, баки куполов, очистители)
-      for (const t of tanks) drinkFromTank(t, 'clean');
-      // 2. Чистая вода из фляг/кастрюль (сначала в хранилищах базы, затем в инвентаре)
-      if (needMl > 5) drinkFromContainers('clean', true);
-      // 3. Сочные безопасные плоды (водяника, кактус) из инвентаря и хранилищ базы
-      if (needMl > 5) {
-        const berryRefs = slotRefs.filter(r => {
-          const o = r.container[r.key], d = o && CATALOG[o.id];
-          return o && o.amount > 0.0005 && d?.eat?.mlPerKg && !d.eat.toxPerKg && !d.isDish && !d.isCanned;
-        });
-        berryRefs.sort((a, b) => {
-          if (a.priority !== b.priority) return a.priority - b.priority;
-          return (b.container[b.key]?.spoilPct || 0) - (a.container[a.key]?.spoilPct || 0);
-        });
-        for (const ref of berryRefs) {
-          if (needMl <= 5) break;
-          const obj = ref.container[ref.key], def = obj && CATALOG[obj.id];
-          if (!obj || !def?.eat?.mlPerKg) continue;
-          const takeKg = Number(Math.min(obj.amount, needMl / def.eat.mlPerKg).toFixed(4));
-          if (takeKg <= 0.0005) continue;
-          const gainMl = takeKg * def.eat.mlPerKg;
-          player.thirst = Math.min(P.MAX_THIRST, player.thirst + gainMl);
-          if (def.eat.kcalPerKg) player.hunger = Math.min(P.MAX_HUNGER, player.hunger + takeKg * def.eat.kcalPerKg);
-          drunkMl += gainMl;
-          needMl = P.MAX_THIRST - player.thirst;
-          if (Math.abs(takeKg - obj.amount) < 0.0005) delete ref.container[ref.key];
-          else obj.amount = Number((obj.amount - takeKg).toFixed(4));
-        }
-      }
-      // 4. Грязная вода (только если чистой воды и сочных плодов не осталось)
-      if (needMl > 5) for (const t of tanks) drinkFromTank(t, 'dirty');
-      if (needMl > 5) drinkFromContainers('dirty', true);
-    }
-
-    return { eatenKcal, drunkMl };
-  }
-
   getNearbyBuiltKinds(x, y, maxDistM = 6.5) {
     const set = new Set();
     for (const s of this.structures) if (s.built && Math.hypot(s.x - x, s.y - y) <= maxDistM) set.add(s.kind);
     return set;
-  }
-
-  getRespawnPoints(world = null, time = null) {
-    return this.structures.filter(s => s.built && STRUCTURE_DEFS[s.kind]?.isSpawnPoint).map(s => {
-      const def = STRUCTURE_DEFS[s.kind];
-      const smp = world?.getBiomeSampleAt ? world.getBiomeSampleAt(s.x, s.y, time?.hourOfDay ?? 12) : { biome: { name: s.biomeName }, tempOffset: 0, isExtreme: false, dustLevel: 0, toxLevel: 0, acidLevel: 0, radLevel: 0 };
-      const ambT = time ? time.getAmbientTemp(smp.tempOffset || 0, smp.isExtreme) : 20 + (smp.tempOffset || 0);
-      const extT = ambT < -10 || ambT > 38, badAir = (smp.dustLevel || 0) >= 2 || (smp.toxLevel || 0) >= 2 || (smp.acidLevel || 0) >= 2, hiRad = (smp.radLevel || 0) >= 3;
-      let canSpawn = true, status = '';
-
-      if (s.kind === 'tent') {
-        if (extT || badAir || hiRad) { canSpawn = false; status = `Опасная среда (${ambT.toFixed(0)}°C) — палатка не защищает!`; }
-        else status = `Комфортная точка (${ambT.toFixed(0)}°C) • ${Math.round(s.x)} м, ${Math.round(s.y)} м`;
-      } else if (isDomeKind(s.kind)) {
-        const g = s.gridStats, batEu = g?.batStored || 0, dem = Math.max(1, g?.demand || 2);
-        const euH = g?.gen >= dem ? '∞ (генерация)' : `~${Math.round(batEu / (dem * 90))} ч АКБ`;
-        if ((extT || badAir) && !(s.powered || batEu > 50)) { canSpawn = false; status = 'Нет питания EU в опасном биоме!'; }
-        else if (badAir && (!s.hasVentilation || (s.filterIntegrity || 0) <= 0)) { canSpawn = false; status = 'Нет вентиляции или фильтра!'; }
-        else status = `Купол R=${s.radius.toFixed(1)} м • Автономность EU: ${euH}${s.hasVentilation ? ` • Фильтр: ${Math.round(s.filterIntegrity)}%` : ''}`;
-      } else if (s.kind === 'survival_pod') {
-        const eu = Math.round(s.podEnergyEu || 0), cool = Number((s.coolantKg || 0).toFixed(1)), flt = Math.round(s.filterIntegrity || 0);
-        if ((extT || badAir || hiRad) && !s.powered && eu < 50) { canSpawn = false; status = 'Разряжена батарея Капсулы (<50 EU)!'; }
-        else if (extT && cool < 0.2) { canSpawn = false; status = 'Закончился Хладагент Капсулы!'; }
-        else if (badAir && flt <= 0) { canSpawn = false; status = 'Исчерпан фильтр Капсулы!'; }
-        else status = `EU: ${eu}/3000 • Хладагент: ${cool}/10 кг • Фильтр: ${flt}%`;
-      }
-      return { id: s.id, name: def?.name || s.name, biome: smp.biome?.name || s.biomeName, status, x: s.x, y: (s.kind === 'dome' || s.kind === 'survival_pod') ? s.y : s.y + s.radius + 0.6, canSpawn };
-    });
   }
 
   calculateSleepEstimate(hours) {
@@ -1740,3 +704,5 @@ export class StructureManager {
     return { hours, kcalCost: Math.round((P.HUNGER_RATES_HR?.sleep ?? (2500 / 36)) * hours), mlCost: Math.round((P.THIRST_RATES_HR?.sleep ?? (1500 / 15)) * hours), wakeGain: Math.min(100, Math.round(hours * (P.WAKE_RATES_HR?.sleepGain ?? 12.5))) };
   }
 }
+
+Object.assign(StructureManager.prototype, domeMethods, cookingMethods, industryMethods, computeMethods, baseNetworkMethods);

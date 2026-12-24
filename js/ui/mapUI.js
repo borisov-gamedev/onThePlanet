@@ -1,6 +1,6 @@
 import { REGISTRY } from '../registry.js';
 import { CONFIG } from '../config.js';
-import { getIcon } from '../icons.js';
+import { getIcon } from '../icons/index.js';
 import { WindowManager } from './windowManager.js';
 
 const $ = id => document.getElementById(id);
@@ -216,7 +216,9 @@ export class MapUI {
     if (curS.toxLevel > 0) haz.push('Токсины');
     if (curS.acidLevel > 0) haz.push('Кислота');
     if (curS.radLevel > 0 && hasGeiger) haz.push('Радиация');
-    const biomeBadge = `${curS.biome.name} (${curS.tempOffset >= 0 ? '+' : ''}${curS.tempOffset}°C${haz.length ? ' • ' + haz.join(', ') : ''})`;
+    if (curS.polarStorm >= 0.35) haz.push('Полярная буря');
+    const elevLbl = curS.elevName ? ` • ${curS.elevName}` : '';
+    const biomeBadge = `${curS.biome.name}${elevLbl} (${curS.tempOffset >= 0 ? '+' : ''}${curS.tempOffset}°C${haz.length ? ' • ' + haz.join(', ') : ''})`;
 
     wrap.innerHTML = `<canvas id="map-render-canvas" width="${W_PX}" height="${H_PX}" style="width:100%;height:100%;display:block;pointer-events:none"></canvas><div id="map-pins-layer"></div><div class="map-biome-hud">${biomeBadge}</div><div class="map-biome-legend" id="map-legend-box"></div>`;
     const canvas = $('map-render-canvas'), ctx = canvas.getContext('2d');
@@ -234,15 +236,31 @@ export class MapUI {
         const wx = wLeft + bx * stepM;
         const idx = (by * bw + bx) * 4;
         if (world.isFogRevealed && !world.isFogRevealed(wx, wy)) { d[idx] = 11; d[idx + 1] = 17; d[idx + 2] = 16; d[idx + 3] = 255; continue; }
+        /* MAP_CLIFFS_AND_LAVA_V1 */
         const bl = world.getBiomeBlendAt(wx, wy, true);
         seenBiomes.add(bl.primaryId);
         let [r, g, b] = bl.rgb;
-        if (bl.seaDepthM > 0) { const df = Math.min(1, bl.seaDepthM / 25); r = Math.round(14 * (1 - df) + 6 * df); g = Math.round(108 * (1 - df) + 52 * df); b = Math.round(166 * (1 - df) + 96 * df); }
-        else if (bl.isBarrier) {
-          const rh = Math.abs(Math.sin(wx * 0.09 + Math.cos(wy * 0.11) * 2.1) * Math.cos(wy * 0.13 - Math.sin(wx * 0.07) * 1.8));
-          const k = 0.65 + rh * 0.72;
-          if (bl.latY < 0 && rh > 0.72) { r = 210; g = 224; b = 238; }
-          else { r = Math.min(255, Math.round(r * k)); g = Math.min(255, Math.round(g * k)); b = Math.min(255, Math.round(b * k)); }
+        if (bl.isLavaSea) {
+          const v = 0.5 + 0.5 * Math.sin(wx * 0.18 + Math.cos(wy * 0.16) * 1.5);
+          r = Math.round(212 + v * 43); g = Math.round(62 + v * 120); b = Math.round(12 + v * 36);
+        } else if (bl.seaDepthM > 0) {
+          const df = Math.min(1, bl.seaDepthM / 20);
+          if (bl.waterQuality === 'toxic') { r = Math.round(126 * (1 - df) + 59 * df); g = Math.round(48 * (1 - df) + 12 * df); b = Math.round(188 * (1 - df) + 100 * df); }
+          else if (bl.waterQuality === 'acid') { r = Math.round(115 * (1 - df) + 54 * df); g = Math.round(170 * (1 - df) + 83 * df); b = Math.round(32 * (1 - df) + 20 * df); }
+          else if (bl.waterQuality === 'radioactive') { r = Math.round(212 * (1 - df) + 120 * df); g = Math.round(154 * (1 - df) + 53 * df); b = Math.round(24 * (1 - df) + 15 * df); }
+          else { r = Math.round(24 * (1 - df) + 7 * df); g = Math.round(122 * (1 - df) + 54 * df); b = Math.round(178 * (1 - df) + 98 * df); }
+        } else {
+          /* MAP_TAPERED_CLIFF_V1 */
+          const cl = bl.cliff;
+          if (cl && !cl.isBlasted && (cl.cliffStrength || 0) >= 0.28) {
+            const mapCliffW = Math.max(cl.effHalfW || 0.9, stepM * 1.05);
+            if (cl.distM <= mapCliffW) {
+              const dark = 0.42 + (1 - Math.min(1, cl.cliffStrength)) * 0.28;
+              r = Math.round(r * dark); g = Math.round(g * dark); b = Math.round(b * (dark + 0.02));
+            }
+          } else if (cl && cl.isBlasted && cl.distM <= Math.max(1.6, stepM * 1.1)) {
+            r = Math.min(255, Math.round(r * 0.7 + 45)); g = Math.min(255, Math.round(g * 0.7 + 42)); b = Math.min(255, Math.round(b * 0.7 + 36));
+          }
         }
         d[idx] = r; d[idx + 1] = g; d[idx + 2] = b; d[idx + 3] = 255;
       }
@@ -292,6 +310,10 @@ export class MapUI {
     const minFx = Math.floor(wLeft / cellM) - 1, maxFx = Math.ceil((wLeft + W_PX / z) / cellM) + 1;
     const minFy = Math.floor(wTop / cellM) - 1, maxFy = Math.ceil((wTop + H_PX / z) / cellM) + 1;
     const cellPx = cellM * z;
+    for (const c of (world.fogRevealedCircles || [])) {
+      const sc = toScreen(c.x, c.y);
+      mctx.beginPath(); mctx.arc(sc.x, sc.y, Math.max(2, c.r * z), 0, Math.PI * 2); mctx.fill();
+    }
     for (const r of (world.fogRevealedRects || [])) {
       const p0 = toScreen(r.minX, r.minY), p1 = toScreen(r.maxX, r.maxY);
       mctx.fillRect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);

@@ -2,10 +2,13 @@ import { REGISTRY } from '../registry.js';
 import {
   CONFIG, CATALOG, WEIGHT_SPLIT_STOPS_KG, formatApproxWeight, quantizeWeightStep,
 } from '../config.js';
-import { STRUCTURE_DEFS } from '../structures.js';
-import { mergeStackSpoil } from '../systems/inventory.js';
+import { STRUCTURE_DEFS, getWaterTankMaxLiters } from '../systems/structures.js';
+import { formatHz } from '../systems/research.js';
+import {
+  INV_CATEGORIES, getVisibleModGroups, CRAFT_CATEGORIES, getItemCategory, getCraftCategory, mergeStackSpoil,
+} from '../systems/inventory.js';
 import { planCraft, getMaxCraftableCount, getRecipeMinutes } from '../systems/craftPlanner.js';
-import { getIcon } from '../icons.js';
+import { getIcon } from '../icons/index.js';
 
 const $ = id => document.getElementById(id);
 const isDiscreteUnit = u => u === 'шт' || u === 'м';
@@ -25,6 +28,30 @@ function buildApproxStops(maxAmt) {
   return stops;
 }
 
+const INV_CAT_SVGS = {
+  res:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><polygon points="6,17 4,10 10,5 18,7 20,14 14,19" fill="rgba(56,189,248,0.22)" stroke="#38bdf8"/><path d="M10 5l2 7 8-5M12 12l2 7" stroke="#7dd3fc" stroke-width="1.3"/></svg>',
+  items: '<svg viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.2 5.2L4 17l3 3 5.5-5.5a4 4 0 0 0 5.2-5.2l-2.3 2.3-2.5-2.5 1.8-2.8z" fill="rgba(251,146,60,0.2)"/></svg>',
+  equip: '<svg viewBox="0 0 24 24" fill="none" stroke="#facc15" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3L4 6v5.5c0 4.8 3.4 8.5 8 9.8 4.6-1.3 8-5 8-9.8V6l-8-3z" fill="rgba(250,204,21,0.22)"/></svg>',
+  food:  '<svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7c2.5-3 6-1.5 6 3 0 5-3 10-6 10s-6-5-6-10c0-4.5 3.5-6 6-3z" fill="rgba(74,222,128,0.22)"/><path d="M12 7V4c1.5-1 3-1 4-0.5"/></svg>',
+  seeds: '<svg viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-8"/><path d="M12 12C12 7 8 5 4 6c0 4 3 7 8 6z" fill="rgba(192,132,252,0.26)"/><path d="M12 14c0-4 4-7 8-6 0 4-3 7-8 6z" fill="rgba(192,132,252,0.18)"/></svg>',
+};
+
+const CRAFT_CAT_SVGS = {
+  all:   '<svg viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="1.9" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1.2" fill="rgba(226,232,240,0.2)"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2" fill="rgba(226,232,240,0.2)"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2" fill="rgba(226,232,240,0.2)"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2" fill="rgba(226,232,240,0.2)"/></svg>',
+  res:   INV_CAT_SVGS.res,
+  tools: '<svg viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19L15 9"/><path d="M11 4l9 9-2.5 2.5-9-9z" fill="rgba(251,146,60,0.22)"/></svg>',
+  equip: '<svg viewBox="0 0 24 24" fill="none" stroke="#facc15" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3L4 6v5.5c0 4.8 3.4 8.5 8 9.8 4.6-1.3 8-5 8-9.8V6l-8-3z" fill="rgba(250,204,21,0.2)"/></svg>',
+  food:  INV_CAT_SVGS.food,
+};
+
+const CRAFT_CAT_TITLES = {
+  all: 'Все доступные рецепты',
+  res: 'Ресурсы, компоненты, патроны',
+  tools: 'Инструменты, оружие, ёмкости, модули',
+  equip: 'Одежда, броня, рюкзаки, датчики',
+  food: 'Еда и медицина',
+};
+
 export class InventoryUI {
   constructor(handlers, deps) {
     this.h = handlers;
@@ -38,8 +65,11 @@ export class InventoryUI {
     this.workbenchMode = false;
     this.activeChest = null;
     this.activeStation = null;
+    this.activeConveyor = null;
     this.activeCapsuleSlotId = null;
     this.rightTab = 'primary';
+    this.activeInvCat = 'res';
+    this.activeCraftCat = 'all';
     this.nearbyEntriesCache = [];
 
     this.currentPlayer = null;
@@ -67,10 +97,10 @@ export class InventoryUI {
   }
 
   bindEvents() {
-    $('btn-sort-mass').onclick = () => this.h.onSortInventory('mass');
-    $('btn-sort-type').onclick = () => this.h.onSortInventory('type_mass');
+    $('btn-sort-mass').onclick = () => this.h.onSortInventory();
+    if ($('tab-modules')) $('tab-modules').onclick = () => { this.rightTab = 'modules'; this.activeCapsuleSlotId = null; this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel); };
     if ($('tab-primary')) $('tab-primary').onclick = () => { this.rightTab = 'primary'; this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel); };
-    if ($('tab-nearby')) $('tab-nearby').onclick = () => { this.rightTab = 'nearby'; this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel); };
+    if ($('tab-nearby')) $('tab-nearby').onclick = () => { this.rightTab = 'nearby'; this.activeCapsuleSlotId = null; this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel); };
 
     $('modal-inventory').addEventListener('contextmenu', e => e.preventDefault());
     $('item-modal-overlay').addEventListener('contextmenu', e => e.preventDefault());
@@ -82,20 +112,29 @@ export class InventoryUI {
     $('cmodal-close-x').onclick = () => this.closeCraftModal();
   }
 
-  openWithMode({ workbench = false, chest = null, station = null, capsuleSlotId = null, tab = 'primary' } = {}) {
+  openWithMode({ workbench = false, chest = null, station = null, conveyor = null, capsuleSlotId = null, tab = 'primary' } = {}) {
     this.workbenchMode = workbench;
     this.activeChest = chest;
     this.activeStation = station;
+    this.activeConveyor = conveyor;
     this.activeCapsuleSlotId = capsuleSlotId;
     this.rightTab = tab;
     this.toggleInventory(true);
+  }
+
+  cancelDrag() {
+    if (this.dragGhost) { this.dragGhost.remove(); this.dragGhost = null; }
+    this.isDragging = false;
+    this.currentDragSlot = null;
+    document.querySelectorAll('#modal-inventory .slot').forEach(s => s.classList.remove('drag-over'));
   }
 
   toggleInventory(force) {
     this.isModalOpen = force !== undefined ? force : !this.isModalOpen;
     this.hideTooltip();
     if (!this.isModalOpen) {
-      this.workbenchMode = false; this.activeChest = null; this.activeStation = null; this.activeCapsuleSlotId = null; this.rightTab = 'primary';
+      this.cancelDrag();
+      this.workbenchMode = false; this.activeChest = null; this.activeStation = null; this.activeConveyor = null; this.activeCapsuleSlotId = null; this.rightTab = 'primary';
       this.closeItemModal(); this.closeCraftModal();
     }
     $('modal-inventory').classList.toggle('hidden', !this.isModalOpen);
@@ -113,8 +152,10 @@ export class InventoryUI {
     if (db.cannotRefill) el.style.borderColor = '#b91c1c';
     if (db.isFreezeCapsule) el.style.borderColor = inv.isFreezeCapsuleActive(itemObj) ? '#38bdf8' : '#f59e0b';
 
-    const totalWeight = inv.getItemWeight(itemObj);
-    let titleStr = `${((db.isDish || db.isCanned) && itemObj.dishName) ? itemObj.dishName : db.name}\nВес: ${fmtMass(totalWeight, hasScales)}`;
+    const slotId = slotEl?.dataset?.slotId || null;
+    const isWorn = inv.isWornSlot?.(slotId);
+    const totalWeight = inv.getItemWeight(itemObj, slotId);
+    let titleStr = `${((db.isDish || db.isCanned) && itemObj.dishName) ? itemObj.dishName : db.name}\nВес: ${fmtMass(totalWeight, hasScales)}${isWorn ? ' (надето ×0.25)' : ''}`;
     if (db.isCanned && itemObj.lidBurst) el.style.borderColor = '#ef4444';
     if (db.isOxygenTank && (itemObj.hoseDamaged || (itemObj.o2Pct ?? 100) <= 10)) el.style.borderColor = '#ef4444';
     if (db.isDish || db.isCanned) {
@@ -209,11 +250,35 @@ export class InventoryUI {
       if (!capObj || !CATALOG[capObj.id]?.isFreezeCapsule) this.activeCapsuleSlotId = null;
     }
 
-    if ($('backpack-title-hint')) $('backpack-title-hint').textContent = '';
+    inv.migrateLegacySlots?.();
+    const wb = inv.getWeightBreakdown();
+    if (!INV_CATEGORIES.some(c => c.id === this.activeInvCat)) this.activeInvCat = INV_CATEGORIES[0].id;
+    const catTabs = $('inv-cat-tabs');
+    if (catTabs) {
+      catTabs.innerHTML = '';
+      for (const cat of INV_CATEGORIES) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `inv-cat-tab ${cat.id === this.activeInvCat ? 'active' : ''}`;
+        b.dataset.dropCat = cat.id;
+        b.style.setProperty('--cat-clr', cat.color);
+        b.title = `${cat.label}: ${fmtMass(wb[cat.id], hasScales)}`;
+        b.innerHTML = `<span class="cat-ico">${INV_CAT_SVGS[cat.id] || ''}</span>`;
+        b.onclick = () => { this.activeInvCat = cat.id; this.renderInventoryModal(player, this.currentResearch, this.currentLightLevel); };
+        catTabs.appendChild(b);
+      }
+    }
+
+    const curCat = INV_CATEGORIES.find(c => c.id === this.activeInvCat) || INV_CATEGORIES[0];
+    if ($('inv-cat-weight')) {
+      $('inv-cat-weight').innerHTML = `<i class="cat-dot" style="background:${curCat.color}"></i><span>${curCat.label}:</span> <b>${fmtMass(wb[curCat.id], hasScales)}</b>`;
+      $('inv-cat-weight').title = `Вес категории «${curCat.label}»`;
+    }
+
     const g = $('inventory-grid'); g.innerHTML = '';
     for (let i = 0; i < gridSlots; i++) {
       const s = document.createElement('div');
-      s.className = 'slot'; s.dataset.slotType = 'any'; s.dataset.slotId = `grid-${i}`;
+      s.className = 'slot'; s.dataset.slotType = `cat-${this.activeInvCat}`; s.dataset.slotId = `grid-${this.activeInvCat}-${i}`;
       g.appendChild(s);
     }
 
@@ -226,17 +291,34 @@ export class InventoryUI {
 
     document.querySelectorAll('#modal-inventory .slot[data-slot-id]').forEach(s => {
       const sid = s.dataset.slotId;
-      if (sid.startsWith('chest-') || sid.startsWith('nearby-') || sid.startsWith('st-') || sid.startsWith('cap-')) return;
+      if (sid.startsWith('chest-') || sid.startsWith('nearby-') || sid.startsWith('st-') || sid.startsWith('cap-') || sid === 'conv-filter') return;
       this.renderSlotItem(s, inv.slots[sid], inv);
     });
 
-    if ($('belt-weight-info')) $('belt-weight-info').textContent = '';
-
-    const bar = $('weight-bar');
-    const shownW = hasScales ? ov.totalKg : quantizeWeightStep(ov.totalKg);
+    const bar = $('weight-bar'), barBg = $('weight-bar-bg');
     const maxStr = fmtCarryLimit(ov.maxKg);
-    bar.style.width = `${Math.min(100, (shownW / Math.max(0.1, ov.maxKg)) * 100)}%`;
-    bar.style.backgroundColor = ov.zone === 'red' ? '#fa5252' : ov.zone === 'yellow' ? '#facc15' : '#ffffff';
+    const denom = Math.max(0.1, ov.totalKg > ov.maxKg ? ov.totalKg : ov.maxKg);
+    const segDefs = [
+      ['res',   'Ресурсы',              '#38bdf8'],
+      ['items', 'Предметы',             '#fb923c'],
+      ['equip', 'Экипировка',           '#facc15'],
+      ['food',  'Еда/Мед',              '#4ade80'],
+      ['seeds', 'Семена',               '#c084fc'],
+      ['worn',  'Надето/Модули (×1/4)', '#2dd4bf'],
+    ];
+    if (bar) {
+      bar.innerHTML = segDefs
+        .filter(([k]) => wb[k] > 0.0005)
+        .map(([k, lbl, clr]) => {
+          const pct = Math.max(0.4, (wb[k] / denom) * 100);
+          return `<span class="wbar-seg" style="width:${pct.toFixed(2)}%;background:${clr}" title="${lbl}: ${fmtMass(wb[k], hasScales)}"></span>`;
+        }).join('');
+    }
+    if (barBg) {
+      barBg.classList.toggle('zone-yellow', ov.zone === 'yellow');
+      barBg.classList.toggle('zone-red', ov.zone === 'red');
+      barBg.title = segDefs.map(([k, lbl]) => `${lbl}: ${fmtMass(wb[k], hasScales)}`).join('\n');
+    }
 
     const wText = $('weight-text');
     const overTag = ov.zone !== 'normal'
@@ -247,26 +329,19 @@ export class InventoryUI {
       ? `${ov.totalKg.toFixed(3)} / ${maxStr} кг${overTag}`
       : `${formatApproxWeight(ov.totalKg)} / ${maxStr} кг${overTag}`;
 
-    const walkKmh = player.getCurrentSpeedMps(false) * 3.6;
-    const sprintKmh = player.getCurrentSpeedMps(true) * 3.6;
-    const spdEl = $('weight-speed');
-    if (!ov.canMove) {
-      spdEl.innerHTML = `<span style="color:#fa5252">0.0 км/ч (перегруз &gt;150%)</span>`;
-    } else if (!ov.canSprint) {
-      spdEl.innerHTML = `<span style="color:#facc15">${walkKmh.toFixed(1)} км/ч (без бега)</span>`;
-    } else if (ov.zone === 'white') {
-      spdEl.innerHTML = `<span style="color:#e2e8f0">${walkKmh.toFixed(1)} / бег ${sprintKmh.toFixed(1)} км/ч</span>`;
-    } else {
-      spdEl.textContent = `${walkKmh.toFixed(1)} / бег ${sprintKmh.toFixed(1)} км/ч`;
-    }
-
-    const nearbyList = this.currentWorld ? this.currentWorld.getNearbyLootEntries(player.x, player.y) : [];
+    const nearbyList = this.currentWorld
+      ? (this.currentWorld.getMergedNearbyLootEntries
+        ? this.currentWorld.getMergedNearbyLootEntries(player.x, player.y, (id) => inv.isStackable(id))
+        : this.currentWorld.getNearbyLootEntries(player.x, player.y))
+      : [];
     this.nearbyEntriesCache = nearbyList;
     if ($('nearby-count-badge')) { $('nearby-count-badge').textContent = String(nearbyList.length); $('nearby-count-badge').classList.toggle('hidden', !nearbyList.length); }
 
+    if ($('tab-modules')) $('tab-modules').classList.toggle('active', this.rightTab === 'modules');
     if ($('tab-primary') && $('tab-nearby')) {
       $('tab-primary').textContent = this.activeCapsuleSlotId
         ? 'Капсула ❄'
+        : this.activeConveyor ? 'Конвейер'
         : this.activeStation ? (STRUCTURE_DEFS[this.activeStation.kind]?.name || this.activeStation.name)
         : this.activeChest ? (STRUCTURE_DEFS[this.activeChest.kind]?.name || this.activeChest.name)
         : (this.workbenchMode ? 'Верстак' : 'Крафт');
@@ -274,9 +349,13 @@ export class InventoryUI {
       $('tab-nearby').classList.toggle('active', this.rightTab === 'nearby');
     }
 
-    const titleEl = $('right-panel-title');
-    if (this.rightTab === 'nearby') { titleEl?.classList.add('hidden'); this.renderNearbyInRightPanel(inv, nearbyList); }
+    const titleEl = $('right-panel-title'), craftTabsEl = $('craft-cat-tabs');
+    const showCraft = this.rightTab === 'primary' && !this.activeCapsuleSlotId && !this.activeConveyor && !this.activeStation && !this.activeChest;
+    craftTabsEl?.classList.toggle('hidden', !showCraft);
+    if (this.rightTab === 'modules') { titleEl?.classList.add('hidden'); this.renderModulesInRightPanel(inv, player); }
+    else if (this.rightTab === 'nearby') { titleEl?.classList.add('hidden'); this.renderNearbyInRightPanel(inv, nearbyList); }
     else if (this.activeCapsuleSlotId) { titleEl?.classList.add('hidden'); this.renderFreezeCapsuleInRightPanel(inv); }
+    else if (this.activeConveyor) { titleEl?.classList.add('hidden'); this.renderConveyorInRightPanel(inv); }
     else if (this.activeStation) { titleEl?.classList.add('hidden'); this.renderStationInRightPanel(this.activeStation, inv); }
     else if (this.activeChest) { titleEl?.classList.add('hidden'); this.renderChestInRightPanel(inv); }
     else {
@@ -285,6 +364,125 @@ export class InventoryUI {
     }
 
     this.refreshHotbar(player, true);
+  }
+
+  renderModulesInRightPanel(inv, player) {
+    const list = $('recipe-list'); list.innerHTML = ''; list.className = 'modules-panel-wrap';
+    const note = document.createElement('div'); note.className = 'subtext';
+    note.style.cssText = 'text-align:center;line-height:1.25;';
+    note.textContent = 'Слоты зависят от надетой одежды (вес ×0.25).';
+    list.appendChild(note);
+
+    const grid = document.createElement('div'); grid.className = 'modules-grid';
+    const respObj = inv.slots['respirator'], respDef = respObj && CATALOG[respObj.id];
+    const outObj = inv.slots['outerwear'], outDef = outObj && CATALOG[outObj.id];
+    const hasRadMod = Boolean(CATALOG[inv.slots['mod-rad-1']?.id]?.leadShieldPct);
+    const groups = getVisibleModGroups(inv.slots);
+
+    for (const grp of groups) {
+      const card = document.createElement('div');
+      card.className = `mod-card ${grp.active ? '' : 'mod-card-inactive'}`;
+      let statusHtml = '', actionHtml = '';
+
+      if (!grp.active) {
+        statusHtml = 'экип. снята (заберите)';
+      } else if (grp.key === 'headlamp') {
+        const hl = inv.slots['mod-headlamp-1'];
+        if (hl) {
+          const cap = CATALOG[hl.id]?.maxChargeEu || 1600;
+          const pct = Math.round(((hl.chargeEu ?? cap) / cap) * 100);
+          statusHtml = `${hl.active ? '<span class="req-ok">ВКЛ</span>' : 'выкл'} • ${pct}% EU`;
+          actionHtml = `<button type="button" class="mod-mini-btn" data-act="tog-hl">${hl.active ? 'Выкл (F)' : 'Вкл (F)'}</button>`;
+        } else {
+          statusHtml = 'перетащите фонарь';
+        }
+      } else if (grp.key === 'o2') {
+        const tanks = grp.slots.map(s => ({ sid: s, o: inv.slots[s] })).filter(x => x.o);
+        const dmg = tanks.find(x => x.o.hoseDamaged);
+        statusHtml = tanks.length
+          ? tanks.map(x => `${Math.round(x.o.o2Pct ?? 100)}%${x.o.hoseDamaged ? '!' : ''}`).join(' • ')
+          : 'нет баллонов';
+        if (dmg) actionHtml = `<button type="button" class="mod-mini-btn warn" data-act="fix-o2" data-sid="${dmg.sid}">Починить шланг</button>`;
+      } else if (grp.key === 'filter') {
+        const cnt = Math.floor(inv.getModSlotTotal('air_filter'));
+        statusHtml = `запас: ${cnt} шт`;
+        if (respDef?.usesFilter) {
+          const fp = Math.round(respObj.filterCharge ?? 0);
+          statusHtml += ` • ${fp}%`;
+          if (fp < 99 && (cnt >= 1 || inv.getTotalAmount('air_filter', true) >= 1)) {
+            actionHtml = `<button type="button" class="mod-mini-btn" data-act="refill-filter">Заменить</button>`;
+          }
+        }
+      } else if (grp.key === 'spare_mask') {
+        const sm = inv.slots['mod-spare-mask-1'];
+        if (sm) {
+          statusHtml = CATALOG[sm.id]?.name || sm.id;
+          if (respObj) actionHtml = `<button type="button" class="mod-mini-btn" data-act="swap-mask">Поменять</button>`;
+        } else statusHtml = 'маска / балаклава';
+      } else if (grp.key === 'coolant') {
+        const kg = inv.getModSlotTotal('coolant');
+        statusHtml = `запас: ${kg.toFixed(1)} кг`;
+        if (outDef?.usesCoolant) {
+          const cp = Math.round(outObj.coolantCharge ?? 100);
+          statusHtml += ` • ${cp}%`;
+          if (cp < 99 && (kg >= 0.5 || inv.getTotalAmount('coolant', true) >= 0.5)) {
+            actionHtml = `<button type="button" class="mod-mini-btn" data-act="refill-cool">Заправить</button>`;
+          }
+        }
+      } else if (grp.key === 'cap') {
+        statusHtml = `${inv.getStoredLiquidBioWeightKg().toFixed(1)} / ${inv.getLiquidBioCapacityKg().toFixed(1)} кг`;
+      } else if (grp.key === 'rad') {
+        statusHtml = hasRadMod ? '<span class="req-ok">-95% фона ✓</span>' : 'нет экрана';
+      } else if (grp.key === 'freeze') {
+        const fObj = inv.slots['mod-freeze-1'];
+        if (fObj) {
+          const act = inv.isFreezeCapsuleActive(fObj);
+          statusHtml = act ? '<span class="req-ok">морозит ❄</span>' : '<span class="req-miss">выкл / пусто</span>';
+          actionHtml = `<button type="button" class="mod-mini-btn" data-act="open-freeze">Открыть</button><button type="button" class="mod-mini-btn" data-act="tog-freeze">${fObj.active === false ? 'Вкл' : 'Выкл'}</button>`;
+        } else statusHtml = 'нет капсулы';
+      } else if (grp.key === 'med') {
+        const mObj = inv.slots['mod-med-1'];
+        if (mObj) {
+          statusHtml = CATALOG[mObj.id]?.name || mObj.id;
+          actionHtml = `<button type="button" class="mod-mini-btn" data-act="use-med">Применить</button>`;
+        } else statusHtml = 'аптечка / антидот';
+      } else if (grp.key === 'ammo') {
+        const am = inv.slots['mod-ammo-1'];
+        statusHtml = am ? `${CATALOG[am.id]?.name || am.id}: ${am.amount}` : 'патроны / стрелы';
+      } else if (grp.key === 'repair') {
+        const rp = inv.slots['mod-repair-1'];
+        statusHtml = rp ? `запас: ${rp.amount} шт` : 'ремкомплект';
+      }
+
+      card.innerHTML = `<div class="mod-card-title">${grp.title}</div><div class="mod-slots-row"></div><div class="mod-card-status">${statusHtml}</div>${actionHtml ? `<div class="mod-card-acts">${actionHtml}</div>` : ''}`;
+      const sRow = card.querySelector('.mod-slots-row');
+      for (const sid of grp.slots) {
+        const s = document.createElement('div');
+        s.className = 'slot mod-slot'; s.dataset.slotType = grp.slotType; s.dataset.slotId = sid;
+        s.title = grp.title;
+        this.renderSlotItem(s, inv.slots[sid], inv);
+        sRow.appendChild(s);
+      }
+      card.querySelectorAll('.mod-mini-btn').forEach(btn => {
+        btn.onclick = () => {
+          const a = btn.dataset.act;
+          if (a === 'tog-hl') { this.h.onToggleFlashlight?.('mod-headlamp-1'); return; }
+          else if (a === 'fix-o2') this.h.onRepairO2Hose?.(btn.dataset.sid);
+          else if (a === 'refill-filter') { if (inv.refillGasMask('respirator')) this.addLog('Фильтр в маске заменён (100%).'); }
+          else if (a === 'swap-mask') {
+            const cur = inv.slots['respirator'], sp = inv.slots['mod-spare-mask-1'];
+            if (cur && sp) { inv.slots['respirator'] = sp; inv.slots['mod-spare-mask-1'] = cur; this.addLog(`Надето: ${CATALOG[sp.id]?.name}.`); }
+          }
+          else if (a === 'refill-cool') { if (inv.refillSuitCoolant('outerwear')) this.addLog('Костюм заправлен хладагентом (100%).'); }
+          else if (a === 'open-freeze') { this.activeCapsuleSlotId = 'mod-freeze-1'; this.rightTab = 'primary'; }
+          else if (a === 'tog-freeze') { const fo = inv.slots['mod-freeze-1']; if (fo) fo.active = fo.active === false; }
+          else if (a === 'use-med') { this.h.onUseMedicine?.('mod-med-1'); return; }
+          this.renderInventoryModal(player, this.currentResearch, this.currentLightLevel);
+        };
+      });
+      grid.appendChild(card);
+    }
+    list.appendChild(grid);
   }
 
   renderFreezeCapsuleInRightPanel(inv) {
@@ -341,7 +539,412 @@ export class InventoryUI {
 
   renderStationInRightPanel(st, inv) {
     const def = STRUCTURE_DEFS[st.kind], hasScales = inv.hasSensor('scales');
+    this.currentStructures?.syncMachineSlots?.(st);
     const list = $('recipe-list'); list.innerHTML = ''; list.className = 'station-panel-wrap';
+
+    /* EXTENDED_MACHINE_SLOTS_UI_V1 */
+    if (st.kind === 'server_rack') {
+      const m = this.currentStructures?.getComputeNodeMetrics?.(st, this.currentStructures.getLocalTempAtStructure(st, this.currentWorld, this.currentTime)) || { effectiveHz: 0, rawHz: 0, count: 0, demandEu: 2, heatW: 0, coolingCapW: 45, localTemp: 20, overheated: false, throttlePct: 100 };
+      const heatPct = Math.min(100, Math.round((m.heatW / Math.max(1, m.coolingCapW)) * 100));
+      const g = st.gridStats;
+      list.innerHTML = `
+        <div class="grid-telemetry">
+          <div><b>Серверная стойка:</b> <span class="${m.effectiveHz > 0 ? 'req-ok' : 'req-miss'}">${formatHz(m.effectiveHz)}</span> (${m.count}/8 CPU)${m.overheated ? ` • <b class="req-miss">перегрев ${m.throttlePct}%</b>` : ''}</div>
+          <div class="subtext">Тепло: <b class="${m.overheated ? 'req-miss' : 'req-ok'}">${m.heatW}/${m.coolingCapW} Вт</b> • Питание: <b>${m.demandEu} EU/с</b> • Среда: <b>${m.localTemp}°C</b>${g ? ` • Сеть: ${g.gen}/${g.demand}` : ''}</div>
+          <div class="task-bar-bg"><div style="width:${heatPct}%;height:100%;background:${m.overheated ? '#ef4444' : heatPct > 75 ? '#facc15' : '#38bdf8'}"></div></div>
+        </div>
+        <div class="station-slots-section">
+          <div class="station-slot-lbl">Процессоры (1 ячейка = 1 процессор Т1–Т5)</div>
+          <div style="display:grid;grid-template-columns:repeat(4,50px);gap:5px;justify-content:center" id="srv-cpu-slots"></div>
+        </div>
+        <div class="station-slots-section">
+          <div class="station-slot-row" style="justify-content:space-around">
+            <div class="station-slot-group">
+              <div class="station-slot-lbl">Модуль охлаждения</div>
+              <div class="slot" data-slot-type="st-cool-mod" data-slot-id="st-cool-mod" title="Перетащите «Модуль сервера: Водяное/Крио-охлаждение»"></div>
+              <div class="subtext">${st.hasCryoCooling ? 'Крио (2800Вт)' : st.hasWaterCooling ? 'Водяное (450Вт)' : 'Воздух (база)'}</div>
+            </div>
+            <div class="station-slot-group">
+              <div class="station-slot-lbl">Хладагент (${(st.coolantKg || 0).toFixed(1)}/40 кг)</div>
+              <div class="slot" data-slot-type="st-coolant" data-slot-id="st-coolant" title="Хладагент для Крио-модуля"></div>
+              <div class="subtext">Вода: <b>${(st.waterLiters || 0).toFixed(1)}/100 л</b></div>
+            </div>
+          </div>
+          <div class="st-btn-row" style="justify-content:center;margin:2px 0 0">
+            <button type="button" id="srv-add-water" ${st.hasWaterCooling ? '' : 'disabled'}>+Чист. вода</button>
+            <button type="button" id="srv-cab-btn">Кабель (Сеть)</button>
+          </div>
+        </div>`;
+      const cpuBox = list.querySelector('#srv-cpu-slots');
+      for (let i = 0; i < 8; i++) {
+        const s = document.createElement('div'); s.className = 'slot'; s.dataset.slotType = 'st-cpu'; s.dataset.slotId = `st-cpu-${i}`;
+        s.title = `Ячейка процессора ${i + 1} (1 шт)`;
+        this.renderSlotItem(s, st.slots[`cpu_${i}`], inv);
+        cpuBox.appendChild(s);
+      }
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-cool-mod"]'), st.slots.cool_mod, inv);
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-coolant"]'), st.slots.coolant, inv);
+      list.querySelector('#srv-add-water').onclick = () => this.h.onStationAction?.(st.id, 'server_water');
+      list.querySelector('#srv-cab-btn').onclick = () => { this.toggleInventory(false); this.h.onStartCableFromStation?.(st.id); };
+      return;
+    }
+
+    if (st.kind === 'auto_drill' || st.kind === 'deep_drill' || st.kind === 'bio_extractor') {
+      const isBio = st.kind === 'bio_extractor', isDeep = st.kind === 'deep_drill';
+      const outN = this.currentStructures?.getMachineOutSlotCount?.(st.kind) || 6;
+      const maxH = isDeep ? 300 : 100;
+      const eu = isBio ? 20 : isDeep ? 90 : CONFIG.ENERGY.DRILL_CONSUME_EU;
+      const cols = outN === 4 ? 4 : 3;
+      list.innerHTML = `
+        <div class="grid-telemetry">
+          <div><b>${st.working ? `<span class="req-ok">Работает (${eu} EU/с)</span>` : `<span style="color:#fbbf24">${st.stopReason || (isBio ? 'Нужен живой улей ≤4.5 м и EU' : 'Остановлен')}</span>`}</b></div>
+          <div class="subtext">Добыто: <b>${(st.hopperKg || 0).toFixed(1)} / ${maxH} кг</b> • ${st.powered ? 'EU ✓' : 'Нет EU'}</div>
+        </div>
+        <div class="st-btn-row" style="justify-content:center;margin:0">
+          <button type="button" id="drl-tog">${st.enabled !== false ? 'Выключить' : 'Включить'}</button>
+          <button type="button" id="drl-take" ${(st.hopperKg || 0) < 0.05 ? 'disabled' : ''}>Забрать всё</button>
+          <button type="button" id="drl-cab">Кабель</button>
+        </div>
+        <div class="station-slots-section">
+          <div class="station-slot-lbl">Добытые ресурсы (${outN} ячеек — перетащите в инвентарь)</div>
+          <div style="display:grid;grid-template-columns:repeat(${cols},50px);gap:5px;justify-content:center" id="drl-out-slots"></div>
+        </div>`;
+      const outBox = list.querySelector('#drl-out-slots');
+      for (let i = 0; i < outN; i++) {
+        const s = document.createElement('div'); s.className = 'slot'; s.dataset.slotType = 'st-out'; s.dataset.slotId = `st-out-${i}`;
+        this.renderSlotItem(s, st.slots[`out_${i}`], inv);
+        outBox.appendChild(s);
+      }
+      list.querySelector('#drl-tog').onclick = () => { st.enabled = st.enabled === false; this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel); };
+      list.querySelector('#drl-take').onclick = () => this.h.onStationAction?.(st.id, 'take_all_out');
+      list.querySelector('#drl-cab').onclick = () => { this.toggleInventory(false); this.h.onStartCableFromStation?.(st.id); };
+      if (!isBio) {
+        const rules = document.createElement('div'); rules.className = 'station-slots-section';
+        rules.innerHTML = `<label class="rule-check"><input type="checkbox" id="drl-r-sol" ${st.ruleOnlySolar ? 'checked' : ''}/> Выкл. без солнца</label>
+          <div class="subtext" style="display:flex;justify-content:space-between;align-items:center"><span>Стоп при АКБ &lt;:</span><select id="drl-r-bat" class="st-select"><option value="0" ${(st.ruleMinBatPct || 0) === 0 ? 'selected' : ''}>Нет</option><option value="25" ${st.ruleMinBatPct === 25 ? 'selected' : ''}>25%</option><option value="50" ${st.ruleMinBatPct === 50 ? 'selected' : ''}>50%</option><option value="75" ${st.ruleMinBatPct === 75 ? 'selected' : ''}>75%</option></select></div>`;
+        list.appendChild(rules);
+        rules.querySelector('#drl-r-sol').onchange = e => { st.ruleOnlySolar = e.target.checked; };
+        rules.querySelector('#drl-r-bat').onchange = e => { st.ruleMinBatPct = Number(e.target.value); };
+      }
+      return;
+    }
+
+    if (st.kind === 'crystal_generator' || st.kind === 'magma_generator') {
+      const isMag = st.kind === 'magma_generator';
+      const hrs = isMag ? (st.magmaHoursLeft || 0) : (st.crystalHoursLeft || 0);
+      const slotType = isMag ? 'st-fuel-mag' : 'st-fuel-cry';
+      const fName = isMag ? 'Магматический кристалл (24 ч)' : 'Энерго-кристалл (12 ч)';
+      list.innerHTML = `
+        <div class="grid-telemetry">
+          <div><b>${st.running ? `<span class="req-ok">Работает (+${isMag ? 650 : 180} EU/с)</span>` : '<span style="color:#fbbf24">Остановлен</span>'}</b></div>
+          <div class="subtext">Активный заряд: <b>${hrs.toFixed(1)} ч</b></div>
+        </div>
+        <div class="st-btn-row" style="justify-content:center;margin:0">
+          <button type="button" id="cg-tog">${st.enabled !== false ? 'Выключить' : 'Включить'}</button>
+          <button type="button" id="cg-cab">Кабель</button>
+        </div>
+        <div class="station-slots-section">
+          <div class="station-slot-lbl">Ячейки кристаллов (${fName})</div>
+          <div style="display:flex;gap:8px;justify-content:center">
+            <div class="slot" data-slot-type="${slotType}" data-slot-id="st-fuel-0"></div>
+            <div class="slot" data-slot-type="${slotType}" data-slot-id="st-fuel-1"></div>
+          </div>
+        </div>`;
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-fuel-0"]'), st.slots.fuel_0, inv);
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-fuel-1"]'), st.slots.fuel_1, inv);
+      list.querySelector('#cg-tog').onclick = () => { st.enabled = st.enabled === false; this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel); };
+      list.querySelector('#cg-cab').onclick = () => { this.toggleInventory(false); this.h.onStartCableFromStation?.(st.id); };
+      return;
+    }
+
+    if (st.kind === 'nuclear_plant') {
+      const outEu = CONFIG.ENERGY?.NUCLEAR_OUTPUT_EU || 450;
+      list.innerHTML = `
+        <div class="grid-telemetry">
+          <div><b>${st.running ? `<span class="req-ok">Работает (+${outEu} EU/с)</span>` : `<span style="color:#fbbf24">${st.stopReason || 'Остановлена'}</span>`}</b> • ${Math.round(st.reactorTempC || 25)}°C</div>
+          <div class="subtext">Вода турбины: <b style="color:#7dd3fc">${(st.waterLiters || 0).toFixed(1)} / 150 л</b> (1.5 л/ч)</div>
+        </div>
+        <div class="st-btn-row" style="justify-content:center;margin:0">
+          <button type="button" id="nuc-tog">${st.enabled !== false ? 'Выкл' : 'Вкл'}</button>
+          <button type="button" id="nuc-wat">+Чист. вода</button>
+          <button type="button" id="nuc-cab">Кабель</button>
+        </div>
+        <div class="station-slots-section">
+          <div class="station-io-grid">
+            <div class="station-io-col"><div class="station-slot-lbl">Урановая руда</div><div class="slot" data-slot-type="st-ore-u" data-slot-id="st-ore-0"></div></div>
+            <div class="station-io-arrow">→</div>
+            <div class="station-io-col"><div class="station-slot-lbl">Активный уран</div><div class="slot" data-slot-type="st-fuel-u" data-slot-id="st-fuel-0"></div></div>
+          </div>
+          <div class="subtext" style="text-align:center">Обогащение 4:1 (2 кг/ч) • Расход реактора: 0.15 кг/ч</div>
+        </div>`;
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-ore-0"]'), st.slots.ore_0, inv);
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-fuel-0"]'), st.slots.fuel_0, inv);
+      list.querySelector('#nuc-tog').onclick = () => { st.enabled = st.enabled === false; this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel); };
+      list.querySelector('#nuc-wat').onclick = () => this.h.onStationAction?.(st.id, 'nuclear_water');
+      list.querySelector('#nuc-cab').onclick = () => { this.toggleInventory(false); this.h.onStartCableFromStation?.(st.id); };
+      return;
+    }
+
+    if (st.kind === 'water_purifier' || st.kind === 'oil_refinery' || st.kind === 'pumpjack') {
+      const isPur = st.kind === 'water_purifier', isRef = st.kind === 'oil_refinery', isPmp = st.kind === 'pumpjack';
+      const headHtml = isPur
+        ? `<div>Вход (${st.inputWaterType}): <b>${(st.inputWaterLiters || 0).toFixed(1)} л</b> → Чист.: <b class="req-ok">${(st.waterLiters || 0).toFixed(1)}/100 л</b></div><div class="subtext">Фильтр: <b>${Math.round(st.filterIntegrity || 0)}%</b> • ${st.powered ? 'EU ✓' : 'Нет EU'}</div>`
+        : isRef
+          ? `<div>Нефть: <b>${(st.oilLiters || 0).toFixed(1)} л</b> • Вода: <b class="req-ok">${(st.waterLiters || 0).toFixed(1)} л</b></div><div class="subtext">Топливо: <b style="color:#facc15">${(st.fuelLiters || 0).toFixed(1)} кг</b> • ${st.powered ? 'EU ✓' : 'Нет EU'}</div>`
+          : `<div>Сырая нефть: <b>${(st.oilLiters || 0).toFixed(1)} / 100 л</b> • ${st.powered ? 'EU ✓' : 'Нет EU'}</div>`;
+      list.innerHTML = `
+        <div class="grid-telemetry">${headHtml}</div>
+        <div class="st-btn-row" style="justify-content:center;margin:0" id="ind-btns">
+          <button type="button" id="ind-tog">${st.enabled !== false ? 'Выкл' : 'Вкл'}</button>
+          ${isPur ? `<button type="button" id="ind-in">+Сырая</button><button type="button" id="ind-out" ${(st.waterLiters || 0) < 0.05 ? 'disabled' : ''}>В ёмкость</button>` : ''}
+          ${isRef ? `<button type="button" id="ind-in">+Чист. вода</button><button type="button" id="ind-out" ${(st.fuelLiters || 0) < 0.1 ? 'disabled' : ''}>Топливо</button>` : ''}
+          <button type="button" id="ind-cab">Кабель</button>
+        </div>
+        <div class="station-slots-section">
+          <div class="station-io-grid">
+            ${isPur ? `<div class="station-io-col"><div class="station-slot-lbl">Запас фильтров</div><div class="slot" data-slot-type="st-filter" data-slot-id="st-filter"></div></div>` : ''}
+            ${isRef ? `<div class="station-io-col"><div class="station-slot-lbl">Вход Нефть</div><div class="slot" data-slot-type="st-oil-in" data-slot-id="st-oil-in"></div></div>` : ''}
+            <div class="station-io-col"><div class="station-slot-lbl">${isPmp ? 'Добытая нефть' : 'Продукты (выход)'}</div><div class="station-io-slots"><div class="slot" data-slot-type="st-out" data-slot-id="st-out-0"></div><div class="slot" data-slot-type="st-out" data-slot-id="st-out-1"></div></div></div>
+          </div>
+          <label class="rule-check" style="justify-content:center"><input type="checkbox" id="ind-pipe" ${st.exportToPipe ? 'checked' : ''}/> Перемещать жидкость в трубу</label>
+        </div>`;
+      if (isPur) this.renderSlotItem(list.querySelector('[data-slot-id="st-filter"]'), st.slots.filter, inv);
+      if (isRef) this.renderSlotItem(list.querySelector('[data-slot-id="st-oil-in"]'), st.slots.oil_in, inv);
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-out-0"]'), st.slots.out_0, inv);
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-out-1"]'), st.slots.out_1, inv);
+      list.querySelector('#ind-tog').onclick = () => { st.enabled = st.enabled === false; this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel); };
+      list.querySelector('#ind-cab').onclick = () => { this.toggleInventory(false); this.h.onStartCableFromStation?.(st.id); };
+      list.querySelector('#ind-pipe').onchange = e => { st.exportToPipe = e.target.checked; };
+      if (isPur) {
+        list.querySelector('#ind-in').onclick = () => this.h.onStationAction?.(st.id, 'pour_raw_water');
+        list.querySelector('#ind-out').onclick = () => this.h.onStationAction?.(st.id, 'barrel_to_flask');
+      } else if (isRef) {
+        list.querySelector('#ind-in').onclick = () => this.h.onStationAction?.(st.id, 'load_clean_water');
+        list.querySelector('#ind-out').onclick = () => this.h.onStationAction?.(st.id, 'take_fuel');
+      }
+      return;
+    }
+
+    if (def?.bioStationType) {
+      const cat = this.currentStructures?.getBioCatalogFor?.(st) || [];
+      const cur = cat.find(x => x.id === st.bioTargetId), fDef = CATALOG[def.feedItemId], pct = Math.round(st.bioProgressPct || 0);
+      list.innerHTML = `
+        <div class="grid-telemetry">
+          <div>${cur ? `Растёт: <b>${cur.name}</b> (${pct}%)` : 'Выберите образец ниже'}</div>
+          <div class="task-bar-bg"><div style="width:${pct}%;height:100%;background:#4ade80"></div></div>
+          <div class="subtext">${fDef?.name}: <b>${(st.bioFeedKg || 0).toFixed(1)}/${def.maxFeedKg} кг</b> • ${def.consumeEu} EU/с</div>
+        </div>
+        <div class="st-btn-row" style="justify-content:center;margin:0">
+          <button type="button" id="bio-tog">${st.enabled !== false ? 'Выкл' : 'Вкл'}</button>
+          <button type="button" id="bio-cab">Кабель</button>
+        </div>
+        <div class="station-slots-section">
+          <div class="station-io-grid">
+            <div class="station-io-col"><div class="station-slot-lbl">${fDef?.name || 'Корм'}</div><div class="slot" data-slot-type="st-feed" data-slot-id="st-feed"></div></div>
+            <div class="station-io-arrow">→</div>
+            <div class="station-io-col"><div class="station-slot-lbl">Урожай (выход)</div><div class="station-io-slots"><div class="slot" data-slot-type="st-out" data-slot-id="st-out-0"></div><div class="slot" data-slot-type="st-out" data-slot-id="st-out-1"></div></div></div>
+          </div>
+        </div>
+        <div class="recipe-grid" id="bio-cat-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div>`;
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-feed"]'), st.slots.feed, inv);
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-out-0"]'), st.slots.out_0, inv);
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-out-1"]'), st.slots.out_1, inv);
+      list.querySelector('#bio-tog').onclick = () => { st.enabled = st.enabled === false; this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel); };
+      list.querySelector('#bio-cab').onclick = () => { this.toggleInventory(false); this.h.onStartCableFromStation?.(st.id); };
+      const bg = list.querySelector('#bio-cat-grid');
+      for (const it of cat) {
+        const tile = document.createElement('div'); tile.className = `craft-tile ${st.bioTargetId === it.id ? 'installed' : 'available'}`;
+        tile.innerHTML = `<div class="craft-tile-title">${it.name}</div><div class="craft-tile-ico">${getIcon(it.iconKey)}</div>`;
+        tile.onclick = () => { st.bioTargetId = it.id; st.bioProgressPct = 0; st.bioFailHours = 0; this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel); };
+        bg.appendChild(tile);
+      }
+      return;
+    }
+
+    if (st.kind === 'cryo_pod' || st.kind === 'survival_pod') {
+      const isCryo = st.kind === 'cryo_pod';
+      const ready = Boolean(st.powered && (st.coolantKg || 0) > 0.01 && (st.bioExoticStock || 0) > 0.01);
+      list.innerHTML = `
+        <div class="grid-telemetry">
+          ${isCryo
+            ? `<div>Хладагент: <b>${(st.coolantKg || 0).toFixed(2)}/15 кг</b> • Экзот. био: <b>${(st.bioExoticStock || 0).toFixed(1)}/12</b></div><div class="subtext">${st.powered ? '20 EU/с ✓' : '<span class="req-miss">Нет 20 EU/с</span>'}</div>`
+            : `<div>Батарея: <b>${Math.round(st.podEnergyEu || 0)}/3000 EU</b> • Фильтр: <b>${Math.round(st.filterIntegrity || 0)}%</b></div><div class="subtext">Хладагент: <b>${(st.coolantKg || 0).toFixed(1)}/10 кг</b></div>`}
+        </div>
+        <div class="station-slots-section">
+          <div class="station-slot-row" style="justify-content:space-around">
+            <div class="station-slot-group"><div class="station-slot-lbl">Хладагент</div><div class="slot" data-slot-type="st-coolant" data-slot-id="st-coolant"></div></div>
+            ${isCryo
+              ? `<div class="station-slot-group"><div class="station-slot-lbl">Экзот. биоматериал</div><div class="slot" data-slot-type="st-bio" data-slot-id="st-bio"></div></div>`
+              : `<div class="station-slot-group"><div class="station-slot-lbl">Запас фильтров</div><div class="slot" data-slot-type="st-filter" data-slot-id="st-filter"></div></div>`}
+          </div>
+        </div>
+        ${isCryo
+          ? `<div class="station-slots-section"><div class="craft-qty-head"><span>Криостазис:</span><b id="cp-d-lbl">30 сут</b></div><input type="range" id="cp-d-sl" min="1" max="360" value="30"/><div class="st-btn-row" style="justify-content:center;margin:0"><button type="button" id="cp-go" ${ready ? '' : 'disabled'}>Погрузиться</button><button type="button" id="pod-cab">Кабель</button></div></div>`
+          : `<div class="st-btn-row" style="justify-content:center;margin:0"><button type="button" id="sp-hide">Укрыться</button><button type="button" id="sp-slp">Спать</button><button type="button" id="sp-wait">Ожидание</button><button type="button" id="pod-cab">Кабель</button></div>`}`;
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-coolant"]'), st.slots.coolant, inv);
+      if (isCryo) {
+        this.renderSlotItem(list.querySelector('[data-slot-id="st-bio"]'), st.slots.bio, inv);
+        const sl = list.querySelector('#cp-d-sl'), lbl = list.querySelector('#cp-d-lbl');
+        sl.oninput = () => { lbl.textContent = `${sl.value} сут`; };
+        list.querySelector('#cp-go').onclick = () => { const d = Math.max(1, Number(sl.value) || 30); this.toggleInventory(false); this.h.onStationAction?.(st.id, 'cryo_stasis', d); };
+      } else {
+        this.renderSlotItem(list.querySelector('[data-slot-id="st-filter"]'), st.slots.filter, inv);
+        list.querySelector('#sp-hide').onclick = () => { this.toggleInventory(false); this.h.onStationAction?.(st.id, 'pod_hide'); };
+        list.querySelector('#sp-slp').onclick = () => { this.toggleInventory(false); this.h.onStationAction?.(st.id, 'pod_sleep'); };
+        list.querySelector('#sp-wait').onclick = () => { this.toggleInventory(false); this.h.onStationAction?.(st.id, 'pod_wait'); };
+      }
+      list.querySelector('#pod-cab').onclick = () => { this.toggleInventory(false); this.h.onStartCableFromStation?.(st.id); };
+      return;
+    }
+
+    /* ROVER_ROCKET_SLOTS_UI_V1 */
+    if (st.kind === 'rover') {
+      const wear = Number((st.wearPct || 0).toFixed(1));
+      const curFuel = st.slots.fuel?.id === 'fuel' ? st.slots.fuel.amount : (st.fuelKg || 0);
+      const loadKg = this.currentStructures?.getVehicleLoadKg ? this.currentStructures.getVehicleLoadKg(st, this.currentPlayer) : ((this.currentPlayer?.inventory?.getTotalWeight?.() || 0) + Object.entries(st.slots).filter(([k, o]) => k.startsWith('s_') && o).reduce((s, [, o]) => s + inv.getItemWeight(o), 0));
+      const wMul = Number((1 + (loadKg / 100) * 0.65).toFixed(2));
+      const effMul = Number((1 + (wear / 100) * 1.5).toFixed(2));
+      list.innerHTML = `
+        <div class="grid-telemetry">
+          <div>Топливо: <b style="color:#facc15">${curFuel.toFixed(1)}/100 л</b> • Износ: <b class="${wear >= 85 ? 'req-miss' : ''}">${wear}%</b></div>
+          <div class="subtext">Расход: <b>${(10 * effMul * wMul).toFixed(1)} л/ч</b> на газе (вес ${loadKg.toFixed(1)} кг, ×${wMul}) • Износ: 2.5%/ч</div>
+        </div>
+        <div class="st-btn-row" style="justify-content:center;margin:0">
+          <button type="button" id="rv-drive" ${(wear >= 100 || curFuel <= 0.01) ? 'disabled' : ''}>За руль</button>
+          <button type="button" id="rv-trunk">Багажник (350кг)</button>
+          <button type="button" id="rv-rep" ${wear <= 0.5 ? 'disabled' : ''}>Ремонт</button>
+        </div>
+        <div class="station-slots-section">
+          <div class="station-slot-row" style="justify-content:center">
+            <div class="station-slot-group">
+              <div class="station-slot-lbl">Бак топлива (перетащите Топливо, до 100 л)</div>
+              <div class="slot" data-slot-type="st-fuel" data-slot-id="st-fuel" title="Бак Вездехода (только Топливо, до 100 л)"></div>
+            </div>
+          </div>
+          <div class="subtext" style="text-align:center">Управление: W/S газ/тормоз, A/D поворот, E — выйти.</div>
+        </div>`;
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-fuel"]'), st.slots.fuel, inv);
+      list.querySelector('#rv-drive').onclick = () => { this.toggleInventory(false); this.h.onStationAction?.(st.id, 'rover_mount'); };
+      list.querySelector('#rv-trunk').onclick = () => { this.activeStation = null; this.activeChest = st; this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel); };
+      list.querySelector('#rv-rep').onclick = () => this.h.onStationAction?.(st.id, 'rover_repair');
+      return;
+    }
+
+    if (st.kind === 'rocket_pad') {
+      const wear = Number((st.wearPct || 0).toFixed(1));
+      const curFuel = st.slots.fuel?.id === 'fuel' ? st.slots.fuel.amount : (st.fuelKg || 0);
+      const loadKg = this.currentPlayer?.inventory?.getTotalWeight?.() || 0;
+      const wMul = Number((1 + (loadKg / 40) * 0.50).toFixed(2));
+      const effMul = Number((1 + (wear / 100) * 1.5).toFixed(2));
+      const beacons = (this.currentStructures?.structures || []).filter(s => s.built && s.kind === 'landing_beacon');
+      const sideNames = { n: 'сверху', s: 'снизу', w: 'слева', e: 'справа' };
+      list.innerHTML = `
+        <div class="grid-telemetry">
+          <div>Топливо: <b style="color:#facc15">${curFuel.toFixed(1)}/1000 л</b> • Износ: <b class="${wear >= 85 ? 'req-miss' : ''}">${wear}%</b></div>
+          <div class="subtext">Старт+посадка: 100 л + 25 л/км (вес ${loadKg.toFixed(1)} кг ×${wMul}, износ ×${effMul})</div>
+        </div>
+        <div class="station-slots-section">
+          <div class="station-slot-row" style="justify-content:space-around">
+            <div class="station-slot-group">
+              <div class="station-slot-lbl">Топливный бак (до 1000 л)</div>
+              <div class="slot" data-slot-type="st-fuel" data-slot-id="st-fuel" title="Бак Ракеты (только Топливо, до 1000 л)"></div>
+            </div>
+            <div class="st-btn-row" style="margin:0;flex-direction:column;gap:4px">
+              <button type="button" id="rk-rep" ${wear <= 0.5 ? 'disabled' : ''}>Ремонт</button>
+            </div>
+          </div>
+        </div>
+        <div class="station-slots-section" id="rk-beacons">
+          <div class="station-slot-lbl">Перелёт к Посадочному маяку (ракета летит вместе с вами)</div>
+        </div>`;
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-fuel"]'), st.slots.fuel, inv);
+      list.querySelector('#rk-rep').onclick = () => this.h.onStationAction?.(st.id, 'rocket_repair');
+      const bBox = list.querySelector('#rk-beacons');
+      if (!beacons.length) {
+        const empty = document.createElement('div'); empty.className = 'subtext'; empty.style.textAlign = 'center';
+        empty.textContent = 'Постройте Посадочный маяк в точке назначения.';
+        bBox.appendChild(empty);
+      } else {
+        for (const bc of beacons) {
+          const distM = Math.round(Math.hypot(bc.x - st.x, bc.y - st.y));
+          const distKm = distM / 1000;
+          const fuelCost = Number(((100 + distKm * 25) * effMul * wMul).toFixed(1));
+          const wearCost = Number(Math.min(100, 10 + distKm * 3).toFixed(1));
+          const canGo = wear < 100 && curFuel + 0.01 >= fuelCost;
+          const row = document.createElement('div'); row.className = 'socket-row';
+          row.innerHTML = `<span style="font-size:10.5px;line-height:1.25"><b>${bc.biomeName}</b> (${distKm.toFixed(2)} км, ${sideNames[bc.landingSide || 's']})<br><span class="${canGo ? 'subtext' : 'req-miss'}">${fuelCost} л • +${wearCost}% износа</span></span><button type="button" class="craft-btn" style="padding:4px 8px;font-size:10.5px" ${canGo ? '' : 'disabled'}>Запуск</button>`;
+          row.querySelector('button').onclick = () => { this.toggleInventory(false); this.h.onStationAction?.(st.id, 'rocket_launch', bc.id); };
+          bBox.appendChild(row);
+        }
+      }
+      return;
+    }
+
+    if (st.kind === 'drone') {
+      const mods = st.droneModules || [];
+      const batCnt = mods.filter(x => x === 'battery').length, batHcCnt = mods.filter(x => x === 'battery_hc').length, cargoCnt = mods.filter(x => x === 'cargo').length, hasCockpit = mods.includes('cockpit');
+      const maxEu = 1500 + batCnt * 2000 + batHcCnt * 6000, wear = Number((st.wearPct || 0).toFixed(1));
+      list.innerHTML = `
+        <div class="grid-telemetry">
+          <div>Заряд: <b class="req-ok">${Math.round(st.energyEu || 0)}/${maxEu} EU</b> • Износ: <b class="${wear >= 85 ? 'req-miss' : ''}">${wear}%</b></div>
+          <div class="subtext">Модули (${mods.length}/4): Капсула ${hasCockpit ? '✓' : 'нет'} • Груз ${cargoCnt * 80} кг</div>
+        </div>
+        <div class="st-btn-row" style="justify-content:center;margin:0">
+          <button type="button" id="drn-fly" ${(wear >= 100 || !hasCockpit || (st.energyEu || 0) <= 5) ? 'disabled' : ''}>Взлететь</button>
+          ${cargoCnt > 0 ? `<button type="button" id="drn-crg">Груз (${cargoCnt * 80}кг)</button>` : ''}
+          <button type="button" id="drn-rep" ${wear <= 0.5 ? 'disabled' : ''}>Ремонт</button>
+          <button type="button" id="drn-cab">Кабель</button>
+        </div>
+        <div class="station-slots-section">
+          <div class="station-slot-lbl">Ячейки модулей Дрона (перетащите Модули дрона)</div>
+          <div style="display:flex;gap:6px;justify-content:center" id="drn-mod-slots"></div>
+        </div>`;
+      const mBox = list.querySelector('#drn-mod-slots');
+      for (let i = 0; i < 4; i++) {
+        const s = document.createElement('div'); s.className = 'slot'; s.dataset.slotType = 'st-dmod'; s.dataset.slotId = `st-dmod-${i}`;
+        this.renderSlotItem(s, st.slots[`dmod_${i}`], inv);
+        mBox.appendChild(s);
+      }
+      list.querySelector('#drn-fly').onclick = () => { this.toggleInventory(false); this.h.onStationAction?.(st.id, 'drone_mount'); };
+      list.querySelector('#drn-rep').onclick = () => this.h.onStationAction?.(st.id, 'drone_repair');
+      list.querySelector('#drn-cab').onclick = () => { this.toggleInventory(false); this.h.onStartCableFromStation?.(st.id); };
+      const crgBtn = list.querySelector('#drn-crg');
+      if (crgBtn) crgBtn.onclick = () => { st.dynamicStorageSlots = cargoCnt * 4; st.dynamicMaxWeightKg = cargoCnt * 80; this.activeStation = null; this.activeChest = st; this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel); };
+      return;
+    }
+
+    if (st.kind === 'wooden_barrel') {
+      const maxL = getWaterTankMaxLiters(st), fltLeft = Number((st.barrelFilterLitersLeft || 0).toFixed(1));
+      const wt = st.waterLiters <= 0.01 ? 'Пусто' : (st.waterType === 'clean' ? '<span class="req-ok">Чистая</span>' : '<span class="req-miss">Грязная</span>');
+      list.innerHTML = `
+        <div class="grid-telemetry">
+          <div>Вода: <b>${st.waterLiters.toFixed(1)} / ${maxL} л</b> (${wt})</div>
+          <div class="subtext">Крышка: <b>${st.barrelOpen ? 'Открыта' : 'Закрыта'}</b>${st.hasBarrelFilter ? ` • Фильтр: <b class="${fltLeft > 0.05 ? 'req-ok' : 'req-miss'}">${fltLeft}/25 л</b>` : ''}</div>
+        </div>
+        <div class="st-btn-row" style="justify-content:center;margin:0">
+          <button type="button" id="br-open">${st.barrelOpen ? 'Закрыть' : 'Открыть'}</button>
+          <button type="button" id="br-out" ${st.waterLiters <= 0.02 ? 'disabled' : ''}>В ёмкость</button>
+          <button type="button" id="br-in">Из ёмкости</button>
+          <button type="button" id="br-drk" ${st.waterLiters <= 0.05 ? 'disabled' : ''}>Попить</button>
+          <button type="button" id="br-emp" class="btn-danger" ${st.waterLiters <= 0.01 ? 'disabled' : ''}>Слить</button>
+        </div>
+        <div class="station-slots-section">
+          <div class="station-slot-row" style="justify-content:space-around">
+            <div class="station-slot-group"><div class="station-slot-lbl">Модуль бочки</div><div class="slot" data-slot-type="st-barrel-mod" data-slot-id="st-mod" title="Перетащите «Модуль бочки: Фильтр дождя»"></div></div>
+            <div class="station-slot-group"><div class="station-slot-lbl">Запас фильтров</div><div class="slot" data-slot-type="st-filter" data-slot-id="st-filter" title="Сменный Воздушный фильтр (+25 л)"></div></div>
+          </div>
+          <label class="rule-check" style="justify-content:center"><input type="checkbox" id="br-pipe" ${st.exportToPipe ? 'checked' : ''}/> Перемещать в трубу</label>
+        </div>`;
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-mod"]'), st.slots.mod, inv);
+      this.renderSlotItem(list.querySelector('[data-slot-id="st-filter"]'), st.slots.filter, inv);
+      list.querySelector('#br-open').onclick = () => { st.barrelOpen = !st.barrelOpen; this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel); };
+      list.querySelector('#br-out').onclick = () => this.h.onStationAction?.(st.id, 'barrel_to_flask');
+      list.querySelector('#br-in').onclick = () => this.h.onStationAction?.(st.id, 'flask_to_barrel');
+      list.querySelector('#br-drk').onclick = () => this.h.onStationAction?.(st.id, 'barrel_drink');
+      list.querySelector('#br-emp').onclick = () => this.h.onStationAction?.(st.id, 'barrel_empty');
+      list.querySelector('#br-pipe').onchange = e => { st.exportToPipe = e.target.checked; };
+      return;
+    }
 
     if (def?.stationUiType === 'compost') {
       const sp = st.slots.spoiled, lv = st.slots.leaves, out = st.slots.out;
@@ -474,10 +1077,80 @@ export class InventoryUI {
     const outBox = sec.querySelector('#st-out-slots');
     for (let i = 0; i < (def.outSlots || 2); i++) { const s = document.createElement('div'); s.className = 'slot'; s.dataset.slotType = 'st-out'; s.dataset.slotId = `st-out-${i}`; this.renderSlotItem(s, st.slots[`out_${i}`], inv); outBox.appendChild(s); }
 
-    const expFire = document.createElement('label'); expFire.className = 'rule-check'; expFire.style.justifyContent = 'center';
-    expFire.innerHTML = `<input type="checkbox" ${st.exportToConveyor ? 'checked' : ''}/> Перемещать готовое на конвейер`;
-    expFire.querySelector('input').onchange = (e) => { st.exportToConveyor = e.target.checked; };
-    list.appendChild(expFire);
+  }
+
+  renderConveyorInRightPanel(inv) {
+    const line = this.activeConveyor;
+    const list = $('recipe-list'); list.innerHTML = ''; list.className = 'station-panel-wrap';
+    if (!line) return;
+    const fromSt = this.currentStructures?.findById(line.fromId);
+    const toSt = this.currentStructures?.findById(line.toId);
+    const fDef = line.filterItemId ? CATALOG[line.filterItemId] : null;
+
+    const head = document.createElement('div'); head.className = 'grid-telemetry';
+    head.innerHTML = `
+      <div><b>${fromSt?.name || 'Источник'} → ${toSt?.name || 'Приёмник'}</b></div>
+      <div class="subtext">Длина: <b>${line.lengthM} м</b> • В пути: <b>${line.packets.length}</b>${line.jammed ? ' • <b style="color:#f59e0b">ПРОБКА</b>' : ''}</div>`;
+    list.appendChild(head);
+
+    const box = document.createElement('div'); box.className = 'conv-filter-box';
+    box.innerHTML = `
+      <div class="subtext" style="text-align:center">Перетащите любой предмет из инвентаря в ячейку ниже — конвейер запомнит его (предмет не потратится) и будет перемещать <b>только этот вид</b>.</div>
+      <div class="slot conv-filter-slot ${fDef ? 'has-filter' : ''}" data-slot-type="conv-filter" data-slot-id="conv-filter" title="${fDef ? `${fDef.name} (нажмите, чтобы очистить фильтр)` : 'Перетащите сюда предмет для фильтра'}">
+        ${fDef ? `<div style="width:38px;height:38px;display:flex;align-items:center;justify-content:center;pointer-events:none">${getIcon(fDef.iconKey)}</div>` : '<span class="subtext" style="font-size:10px;text-align:center;padding:4px">Пусто</span>'}
+      </div>
+      <div style="font-size:12px;font-weight:700;color:${fDef ? '#5eead4' : '#94a3b8'}">${fDef ? fDef.name : 'Фильтр не выбран (конвейер стоит)'}</div>
+      <div class="st-btn-row" style="margin:0;justify-content:center">
+        <button type="button" id="conv-clr-flt" ${fDef ? '' : 'disabled'}>Очистить</button>
+        <button type="button" id="conv-dism-btn" class="btn-danger">Разобрать</button>
+      </div>`;
+    list.appendChild(box);
+
+    const fSlot = box.querySelector('[data-slot-id="conv-filter"]');
+    fSlot.onclick = () => {
+      if (!line.filterItemId) return;
+      line.filterItemId = null;
+      this.addLog('Фильтр конвейера очищен.');
+      this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel);
+    };
+    box.querySelector('#conv-clr-flt').onclick = () => {
+      line.filterItemId = null;
+      this.addLog('Фильтр конвейера очищен.');
+      this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel);
+    };
+    box.querySelector('#conv-dism-btn').onclick = () => {
+      const id = line.id;
+      this.toggleInventory(false);
+      this.h.onRemoveConveyor?.(id);
+    };
+
+    // Быстрый выбор из предметов, уже лежащих в источнике
+    const srcIds = new Set();
+    if (fromSt?.hopper) for (const [k, v] of Object.entries(fromSt.hopper)) if (v > 0.001 && CATALOG[k]) srcIds.add(k);
+    if (fromSt?.slots) {
+      for (const [k, o] of Object.entries(fromSt.slots)) {
+        if (!o || !CATALOG[o.id]) continue;
+        if (k.startsWith('s_') || k.startsWith('out_')) srcIds.add(o.id);
+      }
+    }
+    if (srcIds.size > 0) {
+      const qSec = document.createElement('div'); qSec.className = 'conv-filter-box';
+      qSec.innerHTML = `<div class="subtext">Сейчас в источнике (клик — выбрать):</div><div class="conv-quick-picks" id="conv-src-picks"></div>`;
+      const row = qSec.querySelector('#conv-src-picks');
+      for (const id of srcIds) {
+        const d = CATALOG[id];
+        const chip = document.createElement('button'); chip.type = 'button';
+        chip.className = `conv-pick-chip ${line.filterItemId === id ? 'active' : ''}`;
+        chip.innerHTML = `${getIcon(d.iconKey)}<span>${d.name}</span>`;
+        chip.onclick = () => {
+          line.filterItemId = id;
+          this.addLog(`Конвейер: выбран фильтр «${d.name}».`);
+          this.renderInventoryModal(this.currentPlayer, this.currentResearch, this.currentLightLevel);
+        };
+        row.appendChild(chip);
+      }
+      list.appendChild(qSec);
+    }
   }
 
   renderNearbyInRightPanel(inv, entries) {
@@ -488,12 +1161,13 @@ export class InventoryUI {
     head.querySelector('#btn-pickup-all-nearby').onclick = () => this.pickupAllNearby();
     if (!entries.length) {
       const h = document.createElement('div'); h.className = 'nearby-empty-box';
-      h.textContent = 'Рядом нет предметов. Перетащите предмет в слот ниже, чтобы выбросить его.';
+      h.textContent = 'Рядом нет предметов. Перетащите предмет сюда, чтобы выбросить.';
       list.appendChild(h);
     }
     const grid = document.createElement('div'); grid.className = 'nearby-slot-grid';
-    const minSlots = entries.length ? 25 : 20;
-    const totalSlots = Math.max(minSlots, Math.ceil((entries.length + 5) / 5) * 5);
+    const cols = 5;
+    const rows = Math.max(5, Math.floor(entries.length / cols) + 1);
+    const totalSlots = rows * cols;
     for (let i = 0; i < totalSlots; i++) {
       const s = document.createElement('div'); s.className = 'slot'; s.dataset.slotType = 'nearby'; s.dataset.slotId = `nearby-${i}`;
       if (entries[i]) this.renderSlotItem(s, entries[i].item, inv);
@@ -508,14 +1182,22 @@ export class InventoryUI {
     if (!inv || !world || !entry?.item) return;
     const src = entry.item, amt = Math.min(src.amount, Number(wantAmount));
     if (amt <= 0) return;
+    const extractFn = (q) => world.extractMergedNearbyItem ? world.extractMergedNearbyItem(entry, q) : world.extractNearbyEntry(entry.dropId, entry.entryIndex, q);
+    /* NEARBY_CAP_CHECK_V1 */
+    let wantAmt = amt;
+    if (CATALOG[src.id]?.requiresContainer && !inv.creativeNoOverload) {
+      const fit = inv.getMaxAmountForWeight(src.id, amt, inv.getLiquidBioCapacityKg(), inv.getStoredLiquidBioWeightKg());
+      if (fit <= 0.0005) { this.addLog(inv.canHoldAdditionalLiquidBio(src.id, amt).error, 'warn'); return; }
+      wantAmt = fit;
+    }
     if (!inv.isStackable(src.id)) {
-      if (inv.addItem(src.id, 1, src.durability ?? null, src)) world.extractNearbyEntry(entry.dropId, entry.entryIndex, 1);
+      if (inv.addItem(src.id, 1, src.durability ?? null, src)) extractFn(1);
       else this.addLog('Нет свободных слотов!', 'warn');
     } else {
       const before = inv.getTotalAmount(src.id, true);
-      inv.addItem(src.id, amt, null, src);
+      inv.addItem(src.id, wantAmt, null, src);
       const added = Number((inv.getTotalAmount(src.id, true) - before).toFixed(4));
-      if (added > 0.0001) world.extractNearbyEntry(entry.dropId, entry.entryIndex, added);
+      if (added > 0.0001) extractFn(added);
       else this.addLog('Нет свободных слотов!', 'warn');
     }
     this.renderInventoryModal(player, this.currentResearch, this.currentLightLevel);
@@ -524,20 +1206,25 @@ export class InventoryUI {
   pickupAllNearby() {
     const player = this.currentPlayer, inv = player?.inventory, world = this.currentWorld;
     if (!inv || !world) return;
-    const entries = world.getNearbyLootEntries(player.x, player.y);
-    if (!entries.length) return;
     let pickedAny = false, missedAny = false;
-    for (const entry of [...entries].sort((a, b) => (a.dropId === b.dropId ? b.entryIndex - a.entryIndex : 0))) {
+    const skipIds = new Set();
+    for (let guard = 0; guard < 120; guard++) {
+      const list = world.getMergedNearbyLootEntries
+        ? world.getMergedNearbyLootEntries(player.x, player.y, (id) => inv.isStackable(id))
+        : world.getNearbyLootEntries(player.x, player.y);
+      const entry = list.find(e => e?.item && e.item.amount > 0 && !skipIds.has(`${e.dropId}:${e.entryIndex}:${e.item.id}`));
+      if (!entry) break;
       const src = entry.item;
-      if (!src || src.amount <= 0) continue;
+      const extractFn = (q) => world.extractMergedNearbyItem ? world.extractMergedNearbyItem(entry, q) : world.extractNearbyEntry(entry.dropId, entry.entryIndex, q);
       if (!inv.isStackable(src.id)) {
-        if (inv.addItem(src.id, 1, src.durability ?? null, src)) { world.extractNearbyEntry(entry.dropId, entry.entryIndex, 1); pickedAny = true; } else missedAny = true;
+        if (inv.addItem(src.id, 1, src.durability ?? null, src)) { extractFn(1); pickedAny = true; }
+        else { missedAny = true; skipIds.add(`${entry.dropId}:${entry.entryIndex}:${src.id}`); }
       } else {
         const before = inv.getTotalAmount(src.id, true);
         inv.addItem(src.id, src.amount, null, src);
         const added = Number((inv.getTotalAmount(src.id, true) - before).toFixed(4));
-        if (added > 0.0001) { world.extractNearbyEntry(entry.dropId, entry.entryIndex, added); pickedAny = true; }
-        if (added + 0.0005 < src.amount) missedAny = true;
+        if (added > 0.0001) { extractFn(added); pickedAny = true; }
+        if (added + 0.0005 < src.amount) { missedAny = true; skipIds.add(`${entry.dropId}:${entry.entryIndex}:${src.id}`); }
       }
     }
     if (pickedAny && !missedAny) this.addLog('Все предметы поблизости подобраны.');
@@ -586,17 +1273,16 @@ export class InventoryUI {
     }
 
     if (st.kind === 'research_capsule') {
+      /* CAPSULE_CABLE_BTN_V1 */
       const capInfo = document.createElement('div'); capInfo.className = 'subtext'; capInfo.style.textAlign = 'center';
       const flStr = (st.capsuleFluidLiters || 0) > 0.02 ? ` • Бак трубы: <b>${st.capsuleFluidLiters.toFixed(1)} л (${st.capsuleFluidType})</b>` : '';
-      capInfo.innerHTML = `Исследовательская капсула (обязательна для ПК/ИИ). Ресурсы уничтожаются пропорционально байтам.${flStr}`;
+      capInfo.innerHTML = `Подключите кабелем к Серверной стойке / Монитору / ИИ-Ядру. Ресурсы уничтожаются пропорционально байтам.${flStr}`;
       list.appendChild(capInfo);
-    }
-
-    if (!def.isVehicle) {
-      const expLbl = document.createElement('label'); expLbl.className = 'rule-check'; expLbl.style.justifyContent = 'center';
-      expLbl.innerHTML = `<input type="checkbox" ${st.exportToConveyor ? 'checked' : ''}/> Перемещать на конвейер`;
-      expLbl.querySelector('input').onchange = (e) => { st.exportToConveyor = e.target.checked; };
-      list.appendChild(expLbl);
+      const cRow = document.createElement('div'); cRow.className = 'st-btn-row'; cRow.style.justifyContent = 'center';
+      const bCab = document.createElement('button'); bCab.textContent = 'Подключить кабель';
+      bCab.onclick = () => { this.toggleInventory(false); this.h.onStartCableFromStation?.(st.id); };
+      cRow.appendChild(bCab);
+      list.appendChild(cRow);
     }
 
     const grid = document.createElement('div'); grid.className = 'chest-slot-grid';
@@ -611,26 +1297,47 @@ export class InventoryUI {
 
   renderCraftingTiles(inv, research, player = null) {
     const list = $('recipe-list'); list.innerHTML = '';
+    const craftTabsEl = $('craft-cat-tabs');
     const hidingDef = player?.isHidingInTent && player.hidingShelterKind ? STRUCTURE_DEFS[player.hidingShelterKind] : null;
     if (hidingDef && hidingDef.allowsCraftInside === false) {
+      craftTabsEl?.classList.add('hidden');
       list.className = 'nearby-panel-wrap';
       list.innerHTML = `<div class="nearby-empty-box">Внутри «${hidingDef.name}» нельзя заниматься крафтом.<br>Выйдите (WASD) или используйте Палатку.</div>`;
       return;
     }
 
     list.className = 'recipe-grid';
+    // NO_MYSTERY_RECIPES_V1
     const allRecipes = REGISTRY.list('recipes');
-    const unlocked = [], mystery = [];
+    const unlocked = [];
     for (const r of allRecipes) {
       if (!this.creativeInstantCraft && (r.station === 'processor' || r.station === 'molecular')) continue;
       if (!this.creativeInstantCraft && r.station === 'workbench' && !this.workbenchMode) continue;
       if (!CATALOG[r.output]) continue;
       if (this.creativeInstantCraft || !research || research.isUnlocked(r.blueprintId)) unlocked.push(r);
-      else if (this.workbenchMode) mystery.push(r);
     }
 
+    if (craftTabsEl) {
+      craftTabsEl.classList.remove('hidden');
+      craftTabsEl.innerHTML = '';
+      if (!CRAFT_CATEGORIES.some(c => c.id === this.activeCraftCat)) this.activeCraftCat = 'all';
+      for (const cc of CRAFT_CATEGORIES) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `craft-cat-tab ${cc.id === this.activeCraftCat ? 'active' : ''}`;
+        b.title = CRAFT_CAT_TITLES[cc.id] || cc.label;
+        b.innerHTML = `<span class="cat-ico">${CRAFT_CAT_SVGS[cc.id] || ''}</span>`;
+        b.onclick = () => { this.activeCraftCat = cc.id; this.renderCraftingTiles(inv, research, player); };
+        craftTabsEl.appendChild(b);
+      }
+    }
+
+    const filteredUnlocked = this.activeCraftCat === 'all'
+      ? unlocked
+      : unlocked.filter(r => getCraftCategory(r.output) === this.activeCraftCat);
+
     const seenOutputs = new Set();
-    for (const r of unlocked) {
+    for (const r of filteredUnlocked) {
       if (r.output === 'fiber') {
         if (seenOutputs.has('fiber')) continue;
         seenOutputs.add('fiber');
@@ -653,15 +1360,11 @@ export class InventoryUI {
       tile.className = `craft-tile ${(this.creativeInstantCraft || plan.ok) ? 'available' : 'unavailable'}`;
       const subNote = plan.ok && plan.hasIntermediates ? ` • с промежуточным крафтом: ${plan.totalMinutes} мин` : '';
       tile.title = `${out.name} (${mins} мин)${isBoosted ? ' — ускорено на верстаке' : ''}${subNote}`;
-      tile.innerHTML = `<div class="craft-tile-title">${out.name}${isBoosted ? ' ⚡' : ''}</div><div class="craft-tile-ico">${getIcon(out.iconKey)}</div>`;
+      tile.innerHTML = `<div class="craft-tile-title">${out.name}</div><div class="craft-tile-ico">${getIcon(out.iconKey)}</div>`;
       tile.onclick = () => this.openCraftModal(r);
       list.appendChild(tile);
     }
-    for (const _r of mystery) {
-      const unk = document.createElement('div'); unk.className = 'wb-mystery';
-      unk.title = 'Неизученный чертёж (изучите на Исследовательском столе)'; unk.textContent = '???';
-      list.appendChild(unk);
-    }
+    /* NO_MYSTERY_LOOP_V1 */
   }
 
   setupCraftModalEvents() {
@@ -816,7 +1519,7 @@ export class InventoryUI {
     const roundedMin = totalMin >= 60 ? Math.round(totalMin) : totalMin;
     const hh = Math.floor(roundedMin / 60), mm = Math.round(roundedMin % 60);
     const tStr = hh > 0 ? (mm > 0 ? `${hh} ч ${mm} мин` : `${hh} ч`) : `${totalMin} мин`;
-    const boostNote = isBoosted ? ' (верстак ⚡)' : '';
+    const boostNote = isBoosted ? ' (верстак)' : '';
     $('cmodal-time').innerHTML = this.creativeInstantCraft
       ? '<span style="color:#5eead4">Мгновенно (Творч. ⚡)</span>'
       : isDark ? `<span style="color:#facc15">${tStr}${boostNote} (темно ×2)</span>` : `${tStr}${boostNote}`;
@@ -831,6 +1534,17 @@ export class InventoryUI {
     if (slotId === 'st-comp-spoiled') return 'spoiled';
     if (slotId === 'st-comp-leaves') return 'leaves';
     if (slotId === 'st-comp-out') return 'out';
+    if (slotId === 'st-cool-mod') return 'cool_mod';
+    if (slotId === 'st-coolant') return 'coolant';
+    if (slotId === 'st-filter') return 'filter';
+    if (slotId === 'st-ore-0') return 'ore_0';
+    if (slotId === 'st-oil-in') return 'oil_in';
+    if (slotId === 'st-feed') return 'feed';
+    if (slotId === 'st-bio') return 'bio';
+    if (slotId === 'st-mod') return 'mod';
+    if (slotId.startsWith('st-fuel-')) return `fuel_${slotId.split('-')[2]}`;
+    if (slotId.startsWith('st-cpu-')) return `cpu_${slotId.split('-')[2]}`;
+    if (slotId.startsWith('st-dmod-')) return `dmod_${slotId.split('-')[2]}`;
     if (slotId.startsWith('st-raw-')) return `raw_${slotId.split('-')[2]}`;
     if (slotId.startsWith('st-out-')) return `out_${slotId.split('-')[2]}`;
     return null;
@@ -860,26 +1574,56 @@ export class InventoryUI {
       const k = `c_${slotId.split('-')[1]}`;
       if (val) capObj.capsuleSlots[k] = val; else delete capObj.capsuleSlots[k];
     }
-    else if (slotId.startsWith('st-')) { const k = this.getStationSlotKey(slotId); if (k && this.activeStation) { if (val) this.activeStation.slots[k] = val; else delete this.activeStation.slots[k]; this.currentStructures?.syncFuelFields?.(this.activeStation); } }
+    else if (slotId.startsWith('st-')) { const k = this.getStationSlotKey(slotId); if (k && this.activeStation) { if (val) this.activeStation.slots[k] = val; else delete this.activeStation.slots[k]; this.currentStructures?.syncFuelFields?.(this.activeStation); this.currentStructures?.syncMachineSlots?.(this.activeStation); } }
     else { if (val) inv.slots[slotId] = val; else delete inv.slots[slotId]; }
   }
 
   isItemAllowedInSlotType(itemId, slotType) {
     const db = CATALOG[itemId];
     if (!db) return false;
-    if (['any', 'belt-quick', 'chest', 'nearby'].includes(slotType)) return true;
+    if (['any', 'belt-quick', 'chest', 'nearby', 'conv-filter'].includes(slotType)) return true;
+    if (slotType && slotType.startsWith('cat-')) return getItemCategory(itemId) === slotType.slice(4);
+    if (slotType === 'mod-headlamp') return Boolean(db.isHeadlamp);
+    if (slotType === 'mod-o2') return Boolean(db.isOxygenTank);
+    if (slotType === 'mod-filter') return itemId === 'air_filter';
+    if (slotType === 'mod-spare-mask') return itemId === 'cloth_mask' || itemId === 'balaclava';
+    if (slotType === 'mod-coolant') return itemId === 'coolant';
+    if (slotType === 'mod-cap') return Boolean(db.isLiquidBioContainer || db.isSlimeContainer);
+    if (slotType === 'mod-rad') return Boolean(db.leadShieldPct);
+    if (slotType === 'mod-freeze') return Boolean(db.isFreezeCapsule);
+    if (slotType === 'mod-med') return Boolean(db.healHp || db.cureTox || db.cureAcid || db.cureRad);
+    if (slotType === 'mod-ammo') return Boolean(db.isBulletAmmo || itemId === 'arrow');
+    if (slotType === 'mod-repair') return itemId === 'repair_kit';
     if (slotType === 'cap') return Boolean(db.perishable || db.degradesTo);
-    if (slotType === 'st-fuel') return Boolean(db.isFuel);
+    /* ROVER_ROCKET_FUEL_ONLY_V1 */
+    if (slotType === 'st-fuel') {
+      if (this.activeStation?.kind === 'rover' || this.activeStation?.kind === 'rocket_pad') return itemId === 'fuel';
+      return Boolean(db.isFuel);
+    }
     if (slotType === 'st-pot') return Boolean((db.canBoilOnFire || db.isCookingWare) && !db.cannotRefill);
     if (slotType === 'st-charge') return Boolean(db.usesCharge || db.isPortableElectronic);
     if (slotType === 'st-comp-spoiled') return itemId === 'spoiled_food';
     if (slotType === 'st-comp-leaves') return itemId === 'leaves';
+    if (slotType === 'st-cpu') return Boolean(db.isCpu);
+    if (slotType === 'st-cool-mod') return Boolean(db.serverCoolMod);
+    if (slotType === 'st-coolant') return itemId === 'coolant';
+    if (slotType === 'st-filter') return itemId === 'air_filter';
+    if (slotType === 'st-ore-u') return itemId === 'uranium_ore';
+    if (slotType === 'st-fuel-u') return itemId === 'enriched_uranium';
+    if (slotType === 'st-fuel-cry') return itemId === 'energy_crystal';
+    if (slotType === 'st-fuel-mag') return itemId === 'magma_crystal';
+    if (slotType === 'st-oil-in') return itemId === 'crude_oil';
+    if (slotType === 'st-feed') return Boolean(this.activeStation && STRUCTURE_DEFS[this.activeStation.kind]?.feedItemId === itemId);
+    if (slotType === 'st-bio') return itemId === 'bio_exotic';
+    if (slotType === 'st-barrel-mod') return itemId === 'barrel_mod_filter';
+    if (slotType === 'st-dmod') return Boolean(db.droneModule);
     if (slotType === 'st-raw') return Boolean(db.cookTo || db.canBoilInPot || db.isDishBase || db.isDishProtein || (Boolean(this.activeStation && STRUCTURE_DEFS[this.activeStation.kind]?.canSmelt) && db.smeltTo));
     if (slotType === 'st-out') return false;
     return db.type === slotType;
   }
 
   setupDragSystem() {
+    window.addEventListener('blur', () => this.cancelDrag());
     document.addEventListener('mousedown', e => {
       if (!this.isModalOpen || this.isItemModalOpen || this.isCraftModalOpen) return;
       if (e.target.closest('#item-modal-overlay') || e.target.closest('#craft-modal-overlay') || e.target.closest('#action-modal-overlay')) return;
@@ -921,13 +1665,26 @@ export class InventoryUI {
         }
       } else {
         this.dragGhost?.remove(); this.dragGhost = null;
-        const su = document.elementFromPoint(e.clientX, e.clientY)?.closest('#modal-inventory .slot');
+        const ptEl = document.elementFromPoint(e.clientX, e.clientY);
+        const dropTab = ptEl?.closest('#inv-cat-tabs .inv-cat-tab');
+        const su = ptEl?.closest('#modal-inventory .slot');
         document.querySelectorAll('#modal-inventory .slot').forEach(s => s.classList.remove('drag-over'));
-        if (su && inv && su.dataset.slotId !== this.currentDragSlot) {
-          const targetId = su.dataset.slotId, srcObj = this.getSlotObject(this.currentDragSlot);
+        if (dropTab && inv) {
+          const srcObj = this.getSlotObject(this.currentDragSlot);
+          if (srcObj) {
+            const freeId = inv.findFreeInventorySlot(srcObj.id);
+            if (freeId && freeId !== this.currentDragSlot) this.executeTransfer(this.currentDragSlot, freeId, srcObj.amount);
+          }
+        } else if (su && inv && su.dataset.slotId !== this.currentDragSlot) {
+          let targetId = su.dataset.slotId;
+          const srcObj = this.getSlotObject(this.currentDragSlot);
           if (srcObj) {
             const dbItem = CATALOG[srcObj.id], tType = su.dataset.slotType;
             let allowed = this.isItemAllowedInSlotType(srcObj.id, tType);
+            if (!allowed && tType?.startsWith('cat-') && !this.currentDragSlot.startsWith(`grid-${getItemCategory(srcObj.id)}-`)) {
+              const autoSlot = inv.findFreeInventorySlot(srcObj.id);
+              if (autoSlot && autoSlot !== this.currentDragSlot) { targetId = autoSlot; allowed = true; }
+            }
             const tgtObj = this.getSlotObject(targetId);
             if (allowed && tgtObj) {
               const sType = document.querySelector(`#modal-inventory [data-slot-id="${this.currentDragSlot}"]`)?.dataset.slotType;
@@ -947,10 +1704,20 @@ export class InventoryUI {
   executeTransfer(sourceId, targetId, moveAmount) {
     const inv = this.currentPlayer?.inventory, player = this.currentPlayer, world = this.currentWorld;
     if (!inv || !player) return;
+    if (targetId === 'conv-filter' && this.activeConveyor) {
+      const srcObj = this.getSlotObject(sourceId);
+      if (srcObj && CATALOG[srcObj.id]) {
+        this.activeConveyor.filterItemId = srcObj.id;
+        this.addLog(`Конвейер: запомнен предмет «${CATALOG[srcObj.id].name}».`);
+        this.renderInventoryModal(player, this.currentResearch, this.currentLightLevel);
+      }
+      return;
+    }
     const sCh = sourceId.startsWith('chest-'), tCh = targetId.startsWith('chest-');
     const sSt = sourceId.startsWith('st-'), tSt = targetId.startsWith('st-');
     const sNb = sourceId.startsWith('nearby-'), tNb = targetId.startsWith('nearby-');
     const sCap = sourceId.startsWith('cap-'), tCap = targetId.startsWith('cap-');
+    if (sourceId === 'mod-freeze-1' && !tCh && !tSt && !tNb && !tCap && this.activeCapsuleSlotId === sourceId) this.activeCapsuleSlotId = targetId;
     if (sNb && tNb) return;
 
     if (!sCh && !tCh && !sSt && !tSt && !sNb && !tNb && !sCap && !tCap) {
@@ -968,14 +1735,41 @@ export class InventoryUI {
     if (moveAmount <= 0) return;
     const canStack = inv.isStackable(srcObj.id);
     const sPlayer = !(sCh || sSt || sNb || sCap), tPlayer = !(tCh || tSt || tNb || tCap);
+    /* TRANSFER_GUARDS_V1 */
     if (sPlayer && !tPlayer) {
       const remChk = inv.canRemoveLiquidBioContainer(sourceId, moveAmount);
       if (!remChk.ok) { this.addLog(remChk.error, 'warn'); return; }
+      if (tgtObj && !(tgtObj.id === srcObj.id && canStack) && CATALOG[tgtObj.id]?.requiresContainer && !inv.creativeNoOverload) {
+        const swapChk = inv.canHoldAdditionalLiquidBio(tgtObj.id, tgtObj.amount);
+        if (!swapChk.ok) { this.addLog(swapChk.error, 'warn'); return; }
+      }
     }
-    if (!sPlayer && tPlayer && CATALOG[srcObj.id]?.requiresContainer && !inv.creativeNoOverload) {
-      const maxFit = inv.getMaxAmountForWeight(srcObj.id, moveAmount, inv.getLiquidBioCapacityKg(), inv.getStoredLiquidBioWeightKg());
-      if (maxFit <= 0.0005) { this.addLog(inv.canHoldAdditionalLiquidBio(srcObj.id, moveAmount).error, 'warn'); return; }
-      moveAmount = maxFit;
+    if (!sPlayer && tPlayer) {
+      if (tgtObj && !(tgtObj.id === srcObj.id && canStack)) {
+        const remTgtChk = inv.canRemoveLiquidBioContainer(targetId, tgtObj.amount);
+        if (!remTgtChk.ok) { this.addLog(remTgtChk.error, 'warn'); return; }
+      }
+      if (CATALOG[srcObj.id]?.requiresContainer && !inv.creativeNoOverload) {
+        const maxFit = inv.getMaxAmountForWeight(srcObj.id, moveAmount, inv.getLiquidBioCapacityKg(), inv.getStoredLiquidBioWeightKg());
+        if (maxFit <= 0.0005) { this.addLog(inv.canHoldAdditionalLiquidBio(srcObj.id, moveAmount).error, 'warn'); return; }
+        moveAmount = maxFit;
+      }
+    }
+    if (sourceId.startsWith('st-dmod-') && !targetId.startsWith('st-dmod-') && this.activeStation?.kind === 'drone' && srcObj.id === 'drone_mod_cargo' && tgtObj?.id !== 'drone_mod_cargo') {
+      const st = this.activeStation;
+      const curCargo = (st.droneModules || []).filter(m => m === 'cargo').length;
+      const remCargo = Math.max(0, curCargo - 1);
+      const nextSlots = remCargo * 4, nextMaxKg = remCargo * 80;
+      let cargoW = 0, overflowSlot = false;
+      for (const [sk, so] of Object.entries(st.slots || {})) {
+        if (!sk.startsWith('s_') || !so) continue;
+        if (Number(sk.slice(2)) >= nextSlots) overflowSlot = true;
+        cargoW += inv.getItemWeight(so);
+      }
+      if (overflowSlot || cargoW > nextMaxKg + 0.001) {
+        this.addLog('Сначала освободите грузовой отсек дрона, прежде чем снимать грузовой модуль!', 'warn');
+        return;
+      }
     }
 
     if (tNb && !sNb) {
@@ -986,7 +1780,10 @@ export class InventoryUI {
         if (this.activeCapsuleSlotId === sourceId) this.activeCapsuleSlotId = null;
       } else {
         srcObj.amount = Number((srcObj.amount - moveAmount).toFixed(4));
-        if (sSt) this.currentStructures?.syncFuelFields?.(this.activeStation);
+        if (sSt) {
+          this.currentStructures?.syncFuelFields?.(this.activeStation);
+          this.currentStructures?.syncMachineSlots?.(this.activeStation);
+        }
       }
       world.addOrMergeNearbyLooseItem(player.x, player.y, ext, this.currentTime?.totalGameHours ?? 0, canStack);
       this.renderInventoryModal(player, this.currentResearch, this.currentLightLevel);
@@ -1021,10 +1818,35 @@ export class InventoryUI {
         this.addLog(`Не помещается в капсулу (макс. ${maxCapKg} кг)!`, 'warn'); return;
       }
     }
+    /* SINGLE_UNIT_SLOT_CAP_V1 */
+    const isSingleMachineSlot = targetId.startsWith('st-cpu-') || targetId === 'st-cool-mod' || targetId === 'st-mod' || targetId.startsWith('st-dmod-');
+    if (isSingleMachineSlot && this.activeStation) {
+      if (tgtObj && tgtObj.id === srcObj.id) { this.addLog('В эту ячейку помещается только 1 шт!', 'warn'); return; }
+      effAmt = 1;
+    }
+    /* MACHINE_INPUT_CAPS_V1 */
     if (targetId === 'st-fuel' && this.activeStation) {
-      const maxF = STRUCTURE_DEFS[this.activeStation.kind]?.fuelMaxKg || 20;
+      const maxF = STRUCTURE_DEFS[this.activeStation.kind]?.maxFuelKg || STRUCTURE_DEFS[this.activeStation.kind]?.fuelMaxKg || 20;
       effAmt = inv.getMaxAmountForWeight(srcObj.id, moveAmount, maxF, (!tgtObj || tgtObj.id === srcObj.id) ? (tgtObj?.amount || 0) : 0);
       if (effAmt <= 0.0005) { this.addLog(`Слот топлива полон (макс. ${maxF} кг)!`, 'warn'); return; }
+    } else if (tSt && !sSt && this.activeStation) {
+      const sk = this.activeStation.kind;
+      const capMap = {
+        'st-coolant': sk === 'server_rack' ? 40 : sk === 'cryo_pod' ? 15 : 10,
+        'st-ore-0': 100,
+        'st-fuel-0': sk === 'nuclear_plant' ? 30 : null,
+        'st-bio': 12,
+        'st-feed': STRUCTURE_DEFS[sk]?.maxFeedKg || 15,
+        'st-oil-in': 100,
+      };
+      const maxSlotAmt = capMap[targetId];
+      if (maxSlotAmt) {
+        const curAmt = (!tgtObj || tgtObj.id === srcObj.id) ? (tgtObj?.amount || 0) : 0;
+        const freeAmt = Math.max(0, maxSlotAmt - curAmt);
+        const disc = isDiscreteUnit(CATALOG[srcObj.id]?.unit);
+        effAmt = disc ? Math.min(Math.floor(moveAmount), Math.floor(freeAmt + 0.0001)) : Number(Math.min(moveAmount, freeAmt).toFixed(4));
+        if (effAmt <= (disc ? 0 : 0.0005)) { this.addLog(`Ячейка заполнена (макс. ${maxSlotAmt} ${CATALOG[srcObj.id]?.unit || 'кг'})!`, 'warn'); return; }
+      }
     }
 
     const movingAll = Math.abs(effAmt - srcObj.amount) < 0.0005;
@@ -1032,7 +1854,7 @@ export class InventoryUI {
       if (!world) return;
       const entry = this.nearbyEntriesCache[Number(sourceId.split('-')[1])];
       if (!entry || (!movingAll && tgtObj && !(tgtObj.id === srcObj.id && canStack))) return;
-      const ext = world.extractNearbyEntry(entry.dropId, entry.entryIndex, effAmt);
+      const ext = world.extractMergedNearbyItem ? world.extractMergedNearbyItem(entry, effAmt) : world.extractNearbyEntry(entry.dropId, entry.entryIndex, effAmt);
       if (!ext) return;
       if (!tgtObj) this.setSlotObject(targetId, ext);
       else if (tgtObj.id === ext.id && canStack) {

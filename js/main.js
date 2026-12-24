@@ -1,28 +1,28 @@
 import { REGISTRY } from './registry.js';
 import { CONFIG, CATALOG } from './config.js';
-import { GameTime } from './time.js';
-import { Inventory, EQUIP_SLOT_IDS } from './inventory.js';
-import { World } from './world.js';
-import { Player } from './player.js';
-import { EntityManager } from './entities.js';
-import { ResearchManager, CPU_SPECS, formatBytes, formatHz } from './research.js';
-import { StructureManager, STRUCTURE_DEFS, getDomeUpgradeDef, getBarrelUpgradeDef, getWaterTankMaxLiters, clampDomeRadius, getSocketWorldPos, getWallModuleWorldPos } from './structures.js';
-import { PowerGrid } from './powerGrid.js';
+import { GameTime } from './systems/time.js';
+import { Inventory, EQUIP_SLOT_IDS } from './systems/inventory.js';
+import { World } from './systems/world.js';
+import { Player } from './systems/player.js';
+import { EntityManager } from './systems/entities.js';
+import { ResearchManager, CPU_SPECS, formatBytes, formatHz } from './systems/research.js';
+import { StructureManager, STRUCTURE_DEFS, isDomeKind, getDomeUpgradeDef, getBarrelUpgradeDef, getWaterTankMaxLiters, clampDomeRadius, getSocketWorldPos, getWallModuleWorldPos, AIRLOCK_UPGRADES, syncDomeDoors, getDomeDoorWorldPos } from './systems/structures.js';
+import { PowerGrid } from './systems/powerGrid.js';
 import { LogisticsManager } from './systems/logistics.js';
 import { VehicleManager } from './systems/vehicles.js';
 import { planFastTravel, samplePointOnPath } from './systems/travel.js';
 import { planCraft } from './systems/craftPlanner.js';
-import {
-  COMPOST_KG_PER_PLANT, analyzeSelectionArea,
-  planAreaGather, planAreaPlant, planAreaFertilize, planAreaHarvest, planAreaCut,
-} from './systems/areaActions.js';
+import { analyzeSelectionArea } from './systems/areaActions.js';
 import { SaveManager } from './systems/saveManager.js';
 import { CssRenderer } from './renderer.js';
-import { UI } from './ui.js';
-import { StructureUI } from './structureUI.js';
-import { MenuUI } from './ui/menuUI.js';
-import { CreativeUI } from './ui/creativeUI.js';
+import { UI } from './ui/ui.js';
+import { StructureUI } from './ui/structureUI.js';
 import { AtmosphereFX } from './systems/atmosphere.js';
+import { TRACKED_DEBUFFS, getActiveDebuffKeys, createDebuffAlertController } from './app/debuffAlerts.js';
+import { createAreaController } from './app/areaController.js';
+import { createCombatController } from './app/combatController.js';
+import { createCreativeController } from './app/creativeController.js';
+import { createSessionController } from './app/sessionController.js';
 
 const AUTOSAVE_INTERVAL_SEC = 5 * 60; // Автосохранение каждые 5 минут
 
@@ -53,6 +53,7 @@ let hoverAnchorX = 0;
 let hoverAnchorY = 0;
 let pinAnchorX = 0;
 let pinAnchorY = 0;
+let leftMouseDown = false;
 let rightMouseDown = false;
 let placingKind = null, placingOptions = {}, plantingSprout = null;
 let cableMode = { active: false, fromId: null };
@@ -61,109 +62,57 @@ let tunnelMode = { active: false, fromDomeId: null };
 let areaSelectMode = { active: false, dragging: false, rect: null };
 let dismantleMode = false, deathHandled = false, currentLightLevel = 1.0;
 let burnTextCd = 0, tentHintCd = 0, stationUiRefreshTimer = 0;
-const TRACKED_DEBUFFS = [
-  { key: 'freezing',    field: 'freezing',    threshold: 0.05, clearAt: 0.005, reason: 'накапливается замерзание!' },
-  { key: 'overheating', field: 'overheating', threshold: 0.05, clearAt: 0.005, reason: 'накапливается перегрев!' },
-  { key: 'suffocation', field: 'suffocation', threshold: 0.2,  clearAt: 0.02,  reason: 'накапливается удушье!' },
-  { key: 'cryoBurn',    field: 'cryoBurn',    threshold: 0.2,  clearAt: 0.02,  reason: 'накапливается крио-ожог!' },
-  { key: 'acid',        field: 'acid',        threshold: 0.01, clearAt: 0.001, reason: 'накапливается кислотный ожог!' },
-  { key: 'toxicity',    field: 'toxicity',    threshold: 0.01, clearAt: 0.001, reason: 'накапливается токсичность!' },
-  { key: 'radiation',   field: 'radiation',   threshold: 0.01, clearAt: 0.001, reason: 'накапливается радиация!' },
-];
-let debuffPauseActive = false;
-let debuffAlertQueue = [];
-let activeDebuffAlert = null;
 let gameSessionActive = false, autoSaveTimer = 0;
 const gameStats = { killsCount: 0, deathsCount: 0, craftedCount: 0, sandboxMode: false };
+let ui, structureUI, debuffs, area, combat, session, creative;
 
-const CREATIVE_STORAGE_KEY = 'ps_creative_state_v1';
-const DEFAULT_CREATIVE_STATE = {
-  enabled: false,
-  godMode: false,
-  instantBuild: false,
-  showAllBuilds: false,
-  instantCraft: false,
-  noOverload: false,
-  infinitePower: false,
-  mapTeleport: true,
-  speedMult: 1,
-  timeSpeedMult: 1,
+const app = {
+  time, player, inventory, research, world, structures,
+  powerGrid, logistics, entities, vehicles, saveManager, renderer, atmosphere, gameStats,
+  get ui() { return ui; },
+  get structureUI() { return structureUI; },
+  get debuffs() { return debuffs; },
+  get creative() { return creative; },
+  get gameSessionActive() { return gameSessionActive; },
+  set gameSessionActive(v) { gameSessionActive = v; },
+  get autoSaveTimer() { return autoSaveTimer; },
+  set autoSaveTimer(v) { autoSaveTimer = v; },
+  get areaSelectMode() { return areaSelectMode; },
+  set areaSelectMode(v) { areaSelectMode = v; },
+  get currentLightLevel() { return currentLightLevel; },
+  set currentLightLevel(v) { currentLightLevel = v; },
+  get deathHandled() { return deathHandled; },
+  set deathHandled(v) { deathHandled = v; },
+  get rightMouseDown() { return rightMouseDown; },
+  set rightMouseDown(v) { rightMouseDown = v; },
+  getAllSystems: () => getAllSystems(),
+  clearInput: () => clearInput(),
+  clearActionModes: () => clearActionModes(),
+  cancelActiveTaskAll: (r) => cancelActiveTaskAll(r),
+  checkCanAccelerate: () => checkCanAccelerate(),
+  ensureChunksAndSpawn: (s) => ensureChunksAndSpawn(s),
+  getAmbientAtPlayer: () => getAmbientAtPlayer(),
+  getStructCtx: () => getStructCtx(),
+  formatDurationMin: (m) => formatDurationMin(m),
+  grantYields: (y, x, cy, silent, meta) => grantYields(y, x, cy, silent, meta),
+  resetHoverAndPin: () => { hoveredRef = null; hoveredTarget = null; pinnedMobRef = null; },
+  resetTransientFlags: () => {
+    deathHandled = false;
+    burnTextCd = 0; tentHintCd = 0; stationUiRefreshTimer = 0;
+    hoveredTarget = null; hoveredRef = null; pinnedMobRef = null; tooltipRefreshTimer = 0;
+    hoverHideTimer = 0; pinHideTimer = 0; leftMouseDown = false; rightMouseDown = false; currentLightLevel = 1.0;
+  },
 };
-
-function loadCreativeState() {
-  const out = { ...DEFAULT_CREATIVE_STATE };
-  try {
-    const raw = localStorage.getItem(CREATIVE_STORAGE_KEY);
-    if (!raw) return out;
-    const p = JSON.parse(raw);
-    if (!p || typeof p !== 'object') return out;
-    for (const k of ['enabled', 'godMode', 'instantBuild', 'showAllBuilds', 'instantCraft', 'noOverload', 'infinitePower', 'mapTeleport']) {
-      if (typeof p[k] === 'boolean') out[k] = p[k];
-    }
-    if (Number.isFinite(Number(p.speedMult))) out.speedMult = Math.max(0.5, Math.min(10, Number(p.speedMult)));
-    if (Number.isFinite(Number(p.timeSpeedMult))) out.timeSpeedMult = Math.max(0, Math.min(300, Number(p.timeSpeedMult)));
-  } catch (_e) { /* ignore */ }
-  return out;
-}
-
-function saveCreativeState() {
-  try {
-    localStorage.setItem(CREATIVE_STORAGE_KEY, JSON.stringify({
-      enabled: Boolean(creativeState.enabled),
-      godMode: Boolean(creativeState.godMode),
-      instantBuild: Boolean(creativeState.instantBuild),
-      showAllBuilds: Boolean(creativeState.showAllBuilds),
-      instantCraft: Boolean(creativeState.instantCraft),
-      noOverload: Boolean(creativeState.noOverload),
-      infinitePower: Boolean(creativeState.infinitePower),
-      mapTeleport: Boolean(creativeState.mapTeleport),
-      speedMult: Number(creativeState.speedMult) || 1,
-      timeSpeedMult: creativeState.timeSpeedMult ?? 1,
-    }));
-  } catch (_e) { /* ignore */ }
-}
-
-const creativeState = loadCreativeState();
-let crSpawnSeq = 1;
-
-function syncCreativeFlags() {
-  const on = Boolean(creativeState.enabled);
-  player.creativeGodMode = on && Boolean(creativeState.godMode);
-  player.creativeSpeedMult = on ? (Number(creativeState.speedMult) || 1) : 1;
-  inventory.creativeNoOverload = on && Boolean(creativeState.noOverload);
-  inventory.creativeInfinitePower = on && Boolean(creativeState.infinitePower);
-  powerGrid.creativeInfinitePower = on && Boolean(creativeState.infinitePower);
-  time.creativeTimeMult = on ? (creativeState.timeSpeedMult ?? 1) : 1;
-  if (typeof ui !== 'undefined') {
-    ui.inv.creativeInstantCraft = on && Boolean(creativeState.instantCraft);
-    ui.map.creativeTeleport = on && Boolean(creativeState.mapTeleport);
-  }
-  if (typeof structureUI !== 'undefined') {
-    structureUI.creativeModeEnabled = on;
-    structureUI.creativeShowAllBuilds = on && Boolean(creativeState.showAllBuilds);
-    structureUI.creativeInstantBuild = on && Boolean(creativeState.instantBuild);
-    structureUI.creativeInstantCraft = on && Boolean(creativeState.instantCraft);
-  }
-}
-
-function finishStructInstant(st) {
-  if (!st) return;
-  const steps = structures.getStepsFor(st);
-  st.stepDeliveries = steps.map(s => s.amount);
-  st.stepIndex = steps.length;
-  st.stepDelivered = 0;
-  st.built = true;
-  if (st.kind === 'campfire') { st.slots.fuel = { id: 'wood', amount: 5.0 }; structures.syncFuelFields(st); }
-  world.syncTentMarkers(structures);
-}
 
 const getAllSystems = () => ({
   time, player, inventory, research, world, structures,
   powerGrid, logistics, entities, vehicles, gameStats,
+  creativeState: creative?.getSnapshot ? creative.getSnapshot() : null,
 });
 
 function clearInput() {
   input.up = false; input.down = false; input.left = false; input.right = false; input.sprint = false;
+  leftMouseDown = false; rightMouseDown = false;
 }
 
 function clearActionModes() {
@@ -174,14 +123,6 @@ function clearActionModes() {
   areaSelectMode = { active: false, dragging: false, rect: null };
   dismantleMode = false;
   if (typeof ui !== 'undefined') ui.hud?.setAreaSelectActive(false);
-}
-
-function getActiveDebuffKeys(p) {
-  const keys = [];
-  for (const d of TRACKED_DEBUFFS) {
-    if ((p[d.field] || 0) > d.threshold) keys.push(d.key);
-  }
-  return keys;
 }
 
 function cancelActiveTaskAll(reason = null) {
@@ -196,109 +137,6 @@ function cancelActiveTaskAll(reason = null) {
   player.longWaitBaseRootId = null;
   player.isForcedSleeping = false;
   time.cancelTask(reason);
-}
-
-function clearDebuffAlertState() {
-  debuffAlertQueue = [];
-  activeDebuffAlert = null;
-  debuffPauseActive = false;
-  if (typeof ui !== 'undefined') ui.hideDebuffAlert();
-}
-
-function showNextDebuffAlert() {
-  if (!debuffAlertQueue.length || !time.activeTask) {
-    clearDebuffAlertState();
-    return;
-  }
-  activeDebuffAlert = debuffAlertQueue.shift();
-  debuffPauseActive = true;
-  clearInput();
-  ui.showDebuffAlert(activeDebuffAlert.displayKey);
-}
-
-function handleDebuffAlertContinue() {
-  if (activeDebuffAlert && time.activeTask) {
-    if (!time.activeTask.seenDebuffs) time.activeTask.seenDebuffs = new Set();
-    time.activeTask.seenDebuffs.add(activeDebuffAlert.key);
-    time.activeTask.realSpeedMult = 0.5;
-  }
-  if (debuffAlertQueue.length && time.activeTask) {
-    showNextDebuffAlert();
-  } else {
-    clearDebuffAlertState();
-  }
-}
-
-function handleDebuffAlertPause() {
-  const reason = activeDebuffAlert?.reason || 'действие приостановлено.';
-  clearDebuffAlertState();
-  cancelActiveTaskAll(reason);
-}
-
-function toggleAreaSelectMode() {
-  if (!gameSessionActive || !player.alive || time.activeTask) return;
-  if (player.isHidingInTent) { ui.addLog('Сначала выйдите из укрытия (WASD).', 'warn'); return; }
-  const wasActive = areaSelectMode.active;
-  ui.toggleInventory(false); ui.toggleMap(false);
-  structureUI.toggleBuildMenu(false); structureUI.closeStructure(); structureUI.closeActionModal();
-  clearActionModes();
-  if (!wasActive) {
-    areaSelectMode = { active: true, dragging: false, rect: null };
-    ui.hud.setAreaSelectActive(true);
-  }
-}
-
-function consumeRespawnEnergy(ptId) {
-  if (!ptId || ptId === 'origin') return 0;
-  const st = structures.findById(ptId);
-  if (!st?.built) return 0;
-  const COST = 200;
-
-  if (st.kind === 'survival_pod') {
-    const avail = st.podEnergyEu || 0;
-    const spent = Math.min(avail, COST);
-    if (spent > 0) st.podEnergyEu = Number(Math.max(0, avail - spent).toFixed(1));
-    return Math.round(spent);
-  }
-
-  if (st.kind === 'dome') {
-    const adj = new Map();
-    const addEdge = (a, b) => {
-      if (!adj.has(a)) adj.set(a, new Set());
-      if (!adj.has(b)) adj.set(b, new Set());
-      adj.get(a).add(b); adj.get(b).add(a);
-    };
-    for (const c of powerGrid.cables) {
-      if (c.built) addEdge(c.fromId, c.toId);
-    }
-    for (const sk of (st.sockets || [])) addEdge(st.id, sk.id);
-
-    const visited = new Set([st.id]), q = [st.id], batteries = [];
-    while (q.length) {
-      const cur = q.shift();
-      const node = structures.findById(cur);
-      if (node?.built && node.kind === 'battery' && (node.energyEu || 0) > 0.01) batteries.push(node);
-      for (const nb of (adj.get(cur) || [])) if (!visited.has(nb)) { visited.add(nb); q.push(nb); }
-    }
-    let left = COST;
-    for (const b of batteries) {
-      if (left <= 0.01) break;
-      const take = Math.min(b.energyEu || 0, left);
-      b.energyEu = Number(Math.max(0, (b.energyEu || 0) - take).toFixed(1));
-      left -= take;
-    }
-    return Math.round(COST - left);
-  }
-  return 0;
-}
-
-function handlePlayerRespawn(pt) {
-  const spentEu = consumeRespawnEnergy(pt.id);
-  player.respawnAt(pt.x, pt.y);
-  deathHandled = false;
-  ui.showDeathModal(false);
-  const euNote = spentEu > 0 ? ` (-${spentEu} EU на реанимацию)` : '';
-  ui.addLog(`Возрождение: ${pt.name}${euNote}. Шок возрождения: 12 ч (-15% скорость добычи/крафта и вес).`, 'warn');
 }
 
 function ensureChunksAndSpawn(syncAll = false) {
@@ -368,12 +206,7 @@ function fillFlaskObject(flaskInfo, sourceType, availL) {
   return maxAdd;
 }
 
-function handleMonsterKillLoot(entity, droppedEntries) {
-  gameStats.killsCount += 1;
-  if (!droppedEntries?.length) return;
-  world.addLootDrop({ x: entity.x, y: entity.y, kind: 'loose', entries: droppedEntries, createdHour: time.totalGameHours });
-  renderer.spawnFloatText(entity.x, entity.y - 0.7, droppedEntries.map(e => `+${e.amount} ${CATALOG[e.id]?.unit || 'кг'} ${CATALOG[e.id]?.name || e.id}`).join(', '), '#facc15');
-}
+
 
 function openGroundOrShelterSleep() {
   if (!gameSessionActive || !player.alive || isAnyModalOpen() || time.activeTask) return;
@@ -384,11 +217,11 @@ function openGroundOrShelterSleep() {
   }
 }
 
-const ui = new UI({
+ui = new UI({
   onSelectHotbar: (idx) => { player.activeHotbarIndex = player.activeHotbarIndex === idx ? -1 : idx; },
   onOpenGroundSleep: () => openGroundOrShelterSleep(),
-  onToggleAreaSelect: () => toggleAreaSelectMode(),
-  onSortInventory: (mode) => { inventory.sortInventory(mode); ui.renderInventoryModal(player, research, currentLightLevel); },
+  onToggleAreaSelect: () => area.toggleSelectMode(),
+  onSortInventory: () => { inventory.sortInventory(); ui.renderInventoryModal(player, research, currentLightLevel); },
   onDropSack: () => {
     const entries = inventory.extractSackContents();
     if (!entries) { ui.addLog('У вас не надет рюкзак/мешок.'); return; }
@@ -400,8 +233,8 @@ const ui = new UI({
     if (player.isForcedSleeping) { ui.addLog('Нельзя прервать принудительный сон.', 'warn'); return; }
     cancelActiveTaskAll('Действие отменено.');
   },
-  onDebuffAlertContinue: () => handleDebuffAlertContinue(),
-  onDebuffAlertPause: () => handleDebuffAlertPause(),
+  onDebuffAlertContinue: () => debuffs.handleContinue(),
+  onDebuffAlertPause: () => debuffs.handlePause(),
   onRefreshModal: () => ui.renderInventoryModal(player, research, currentLightLevel),
   onToggleFireStation: (stId) => {
     const st = structures.findById(stId);
@@ -418,6 +251,97 @@ const ui = new UI({
   onPotPourIn: (stId) => { const res = structures.pourIntoStationPot(structures.findById(stId), inventory); ui.addLog(res.ok ? `Налито ${res.liters} л.` : res.error, res.ok ? '' : 'warn'); ui.renderInventoryModal(player, research, currentLightLevel); },
   onPotTakeOut: (stId) => { const res = structures.takeFromStationPot(structures.findById(stId), inventory); ui.addLog(res.ok ? `Забрано ${res.liters} л.` : res.error, res.ok ? '' : 'warn'); ui.renderInventoryModal(player, research, currentLightLevel); },
   onStartCableFromStation: (stId) => { clearActionModes(); cableMode = { active: true, fromId: stId }; ui.addLog('Кликните ЛКМ по второй точке подключения кабеля.'); },
+  onStationAction: (stId, act, arg = null) => {
+    const st = structures.findById(stId); if (!st) return;
+    if (act === 'server_water') {
+      const fl = inventory.findFlaskSlots(true).find(f => f.item.waterType === 'clean' && (f.item.waterLiters || 0) > 0.05);
+      if (!fl) { ui.addLog('Нужна фляга или кастрюля с Чистой водой!', 'warn'); return; }
+      const add = Number(Math.min(100 - (st.waterLiters || 0), fl.item.waterLiters).toFixed(2));
+      if (add > 0.01) {
+        st.waterType = 'clean'; st.waterLiters = Number(((st.waterLiters || 0) + add).toFixed(2));
+        fl.item.waterLiters = Number(Math.max(0, fl.item.waterLiters - add).toFixed(2));
+        if (fl.item.waterLiters <= 0.01) { fl.item.waterLiters = 0; fl.item.waterType = 'none'; }
+        ui.addLog(`Залито ${add} л Чистой воды в контур сервера.`);
+      }
+    } else if (act === 'take_all_out') {
+      const n = structures.getMachineOutSlotCount(st.kind) || 6;
+      for (let i = 0; i < n; i++) {
+        const o = st.slots?.[`out_${i}`];
+        if (!o || o.amount <= 0.001) continue;
+        if (inventory.addItem(o.id, o.amount, o.durability ?? null, o)) delete st.slots[`out_${i}`];
+      }
+      structures.syncMachineSlots(st);
+      ui.addLog('Ресурсы забраны из ячеек!');
+    } else if (act === 'nuclear_water') {
+      const fl = inventory.findFlaskSlots(true).find(f => f.item.waterType === 'clean' && (f.item.waterLiters || 0) > 0.05);
+      if (!fl) { ui.addLog('Нужна Чистая вода!', 'warn'); return; }
+      const add = Number(Math.min(150 - (st.waterLiters || 0), fl.item.waterLiters).toFixed(2));
+      if (add > 0.01) {
+        st.waterType = 'clean'; st.waterLiters = Number(((st.waterLiters || 0) + add).toFixed(2));
+        fl.item.waterLiters = Number(Math.max(0, fl.item.waterLiters - add).toFixed(2));
+        if (fl.item.waterLiters <= 0.01) { fl.item.waterLiters = 0; fl.item.waterType = 'none'; }
+        ui.addLog(`Залито ${add} л Чистой воды в АЭС.`);
+      }
+    } else if (act === 'pour_raw_water') {
+      const fl = inventory.findFlaskSlots(true).find(f => (f.item.waterLiters || 0) > 0.05); if (!fl) return;
+      if (fl.item.waterType === 'radioactive') { ui.addLog('Радиоактивную воду чистит только Станция дезактивации!', 'danger'); return; }
+      const add = Number(Math.min(100 - (st.inputWaterLiters || 0), fl.item.waterLiters).toFixed(2));
+      if (add > 0.01) {
+        st.inputWaterType = fl.item.waterType; st.inputWaterLiters = Number(((st.inputWaterLiters || 0) + add).toFixed(2));
+        fl.item.waterLiters = Number(Math.max(0, fl.item.waterLiters - add).toFixed(2));
+        if (fl.item.waterLiters <= 0.01) { fl.item.waterLiters = 0; fl.item.waterType = 'none'; }
+      }
+    } else if (act === 'load_clean_water') {
+      const fl = inventory.findFlaskSlots(true).find(f => f.item.waterType === 'clean' && (f.item.waterLiters || 0) > 0.05);
+      if (!fl) { ui.addLog('Нужна Чистая вода!', 'warn'); return; }
+      const add = Number(Math.min(100 - (st.waterLiters || 0), fl.item.waterLiters).toFixed(2));
+      if (add > 0.01) {
+        st.waterType = 'clean'; st.waterLiters = Number(((st.waterLiters || 0) + add).toFixed(2));
+        fl.item.waterLiters = Number(Math.max(0, fl.item.waterLiters - add).toFixed(2));
+        if (fl.item.waterLiters <= 0.01) { fl.item.waterLiters = 0; fl.item.waterType = 'none'; }
+      }
+    } else if (act === 'take_fuel' && (st.fuelLiters || 0) >= 0.1) {
+      const a = Number(st.fuelLiters.toFixed(2)); st.fuelLiters = 0; grantYields({ fuel: a }, st.x, st.y);
+    } else if (act === 'barrel_to_flask') {
+      const fl = inventory.findFlaskSlots(true).find(f => !f.def.cannotRefill && (f.item.waterLiters || 0) < f.def.maxLiters - 0.01);
+      if (!fl) { ui.addLog('Нет свободной фляги или кастрюли.', 'warn'); return; }
+      const add = fillFlaskObject(fl, st.waterType, st.waterLiters);
+      if (add > 0) { st.waterLiters = Number(Math.max(0, st.waterLiters - add).toFixed(2)); if (st.waterLiters <= 0.01) { st.waterLiters = 0; st.waterType = 'none'; } ui.addLog(`Набрано ${add.toFixed(2)} л.`); }
+    } else if (act === 'flask_to_barrel') {
+      const fl = inventory.findFlaskSlots(true).find(f => (f.item.waterLiters || 0) > 0.02); if (!fl) return;
+      const maxL = getWaterTankMaxLiters(st), p = Number(Math.min(Math.max(0, maxL - st.waterLiters), fl.item.waterLiters).toFixed(2));
+      if (p > 0.01) {
+        if (st.waterLiters <= 0.01) st.waterType = fl.item.waterType; else if (st.waterType !== fl.item.waterType) st.waterType = 'dirty';
+        st.waterLiters = Number((st.waterLiters + p).toFixed(2)); fl.item.waterLiters = Number((fl.item.waterLiters - p).toFixed(2));
+        if (fl.item.waterLiters <= 0.01) { fl.item.waterLiters = 0; fl.item.waterType = 'none'; }
+      }
+    } else if (act === 'barrel_drink') {
+      const d = drinkWaterLiters(st.waterLiters, st.waterType, true);
+      if (d > 0) { st.waterLiters = Number(Math.max(0, st.waterLiters - d).toFixed(2)); if (st.waterLiters <= 0.01) { st.waterLiters = 0; st.waterType = 'none'; } }
+    } else if (act === 'barrel_empty') {
+      st.waterLiters = 0; st.waterType = 'none';
+    } else if (act === 'cryo_stasis') {
+      structureUI.h.onStartCryoStasis?.(st.id, arg || 30); return;
+    } else if (act === 'pod_hide') {
+      structureUI.h.onToggleHideInTent?.(st.id); return;
+    } else if (act === 'pod_sleep') {
+      structureUI.openSleepModal({ stId: st.id, title: 'Спать', subtitle: 'Сон в Капсуле выживания' }, getStructCtx()); return;
+    } else if (act === 'pod_wait') {
+      structureUI.openLongWaitModal(st, getStructCtx()); return;
+    /* MAIN_ROVER_ROCKET_ACTS_V1 */
+    } else if (act === 'drone_mount' || act === 'rover_mount') {
+      structureUI.h.onMountVehicle?.(st.id); return;
+    } else if (act === 'drone_repair' || act === 'rover_repair' || act === 'rocket_repair') {
+      structureUI.h.onVehicleAction?.(st.id, 'repair');
+    } else if (act === 'rocket_launch') {
+      structureUI.h.onLaunchRocket?.(st.id, arg); return;
+    }
+    ui.renderInventoryModal(player, research, currentLightLevel);
+  },
+  onRemoveConveyor: (id) => {
+    const r = logistics.removeLine(id, inventory, world, time.totalGameHours, player);
+    if (r) ui.addLog(`Конвейер разобран (+${r.backIron} кг железа${r.returnedCargoKg > 0 ? `, груз +${r.returnedCargoKg} кг в инвентарь` : ''}).`, 'warn');
+  },
   onPlacePortableStart: (slotId, structKind) => { if (player.isHidingInTent) { ui.addLog('Сначала выйдите из укрытия (WASD).', 'warn'); return; } clearActionModes(); placingKind = structKind; placingOptions = { isPortable: true, portableSlotId: slotId }; ui.toggleInventory(false); },
   onToggleFlashlight: (slotId) => { const res = inventory.toggleFlashlight(slotId); ui.addLog(res.empty ? 'Фонарик разряжен (0% EU)! Зарядите в АКБ/генераторе.' : res.active ? 'Фонарик включён (свет 55%).' : 'Фонарик выключен.', res.empty ? 'warn' : ''); ui.renderInventoryModal(player, research, currentLightLevel); },
   onUseMedicine: (slotId) => {
@@ -505,12 +429,12 @@ const ui = new UI({
   onQuickEquipToggle: (slotId) => handleQuickEquipToggle(slotId),
   onCraft: (recipeId, count, workbenchMode) => startCrafting(recipeId, count, Boolean(workbenchMode), false),
   onRequestTravel: (marker) => openFastTravelModal(marker),
-  onCreativeTeleport: (x, y) => teleportPlayerTo(x, y),
+  onCreativeTeleport: (x, y) => creative.teleportPlayerTo(x, y),
   onRespawn: () => {},
 });
 ui.currentWorld = world; ui.currentStructures = structures; ui.currentPlayer = player;
 
-const structureUI = new StructureUI({
+structureUI = new StructureUI({
   onRefreshBuildMenu: () => structureUI.renderBuildMenu(research, inventory),
   onSelectBuild: (kind, opts = {}) => { if (player.isHidingInTent) { ui.addLog('Выйдите из укрытия (WASD).', 'warn'); return; } clearActionModes(); placingKind = kind; placingOptions = (kind === 'dome' || kind === 'composite_dome') ? { radius: clampDomeRadius(opts.radius ?? CONFIG.DOME.DEFAULT_RADIUS_M) } : { ...opts }; },
   onStartDismantleMode: () => { if (player.isHidingInTent) { ui.addLog('Выйдите из укрытия (WASD).', 'warn'); return; } clearActionModes(); dismantleMode = true; ui.addLog('Режим разборки: кликните ЛКМ по структуре/розетке/линии.', 'warn'); },
@@ -518,8 +442,16 @@ const structureUI = new StructureUI({
   onBuildCable: (id) => runCableBuild(id),
   onRemoveCable: (id) => { const r = powerGrid.removeCable(id, inventory, world, time.totalGameHours, player); if (r) ui.addLog(`Кабель снят (+${r.backM} м).`, 'warn'); },
   onStartLogisticsMode: (kind) => { clearActionModes(); logisticsMode = { active: true, kind, fromId: null }; },
+  /* CREATIVE_LOGISTICS_TUNNEL_V1 */
   onBuildLogisticsLine: (id) => {
-    const l = logistics.findById(id); if (!l || l.built || !checkCanAccelerate()) return;
+    const l = logistics.findById(id); if (!l || l.built) return;
+    if (creative.state.enabled && creative.state.instantBuild) {
+      l.deliveredIronKg = l.needIronKg; l.built = true;
+      structureUI.closeStructure();
+      ui.addLog(`[Творч.] ${l.kind === 'conveyor' ? 'Конвейер' : 'Труба'} построен мгновенно!`);
+      return;
+    }
+    if (!checkCanAccelerate()) return;
     const r = logistics.deliverMaterials(l, inventory); structureUI.refreshIfOpen(getStructCtx());
     if (r.finished) { structureUI.closeStructure(); ui.addLog(`${l.kind === 'conveyor' ? 'Конвейер' : 'Труба'} построен!`); } else ui.addLog(r.delivered > 0 ? `Внесено ${r.delivered} кг железа.` : 'Нет железных слитков!', 'warn');
   },
@@ -528,17 +460,41 @@ const structureUI = new StructureUI({
     if (r) ui.addLog(`${r.line.kind === 'conveyor' ? 'Конвейер' : 'Труба'} разобран (+${r.backIron} кг железа${r.returnedCargoKg > 0 ? `, груз +${r.returnedCargoKg} кг в инвентарь` : ''}).`, 'warn');
   },
   onStartTunnelMode: (fromDomeId) => { clearActionModes(); tunnelMode = { active: true, fromDomeId }; },
-  onBuildTunnel: (id) => { const r = structures.buildTunnel(id, inventory); ui.addLog(r.ok ? 'Герметичный тоннель построен!' : r.error, r.ok ? '' : 'warn'); if (r.ok) structureUI.closeStructure(); },
+  onBuildTunnel: (id) => {
+    const t = structures.findTunnelById(id);
+    if (t && !t.built && creative.state.enabled && creative.state.instantBuild) {
+      t.built = true;
+      const dA = structures.findById(t.fromDomeId), dB = structures.findById(t.toDomeId);
+      const ad = (a, b) => { let d = Math.abs(a - b) % (Math.PI * 2); return d > Math.PI ? Math.PI * 2 - d : d; };
+      if (dA && !dA.entrances.some(a => ad(a, t.angA) < 0.35)) dA.entrances.push(t.angA);
+      if (dB && !dB.entrances.some(a => ad(a, t.angB) < 0.35)) dB.entrances.push(t.angB);
+      structureUI.closeStructure();
+      ui.addLog('[Творч.] Герметичный тоннель построен мгновенно!');
+      return;
+    }
+    const r = structures.buildTunnel(id, inventory); ui.addLog(r.ok ? 'Герметичный тоннель построен!' : r.error, r.ok ? '' : 'warn'); if (r.ok) structureUI.closeStructure();
+  },
   onRemoveTunnel: (id) => { if (structures.removeTunnel(id, inventory, world, time.totalGameHours, player)) ui.addLog('Тоннель разобран.', 'warn'); },
   onBuildStep: (id) => runBuildSequence(id),
   onConfirmDismantle: (id) => startGradualDismantle(id),
   onUpgradeDome: (dId, k) => startDomeUpgrade(dId, k),
   onRemoveDomeUpgrade: (dId, k, skId = null) => startDomeUpgradeRemove(dId, k, skId),
   onInstallDomeFilter: (stId) => { const st = structures.findById(stId); if (st && inventory.consumeAmount('air_filter', 1, true)) { st.filterIntegrity = 100; ui.addLog('Фильтр установлен (100%).'); structureUI.refreshIfOpen(getStructCtx()); } },
+  /* DRILL_COLLECT_SLOTS_V1 */
   onCollectDrillHopper: (id) => {
-    const st = structures.findById(id); if (!st?.hopper) return;
-    for (const [k, a] of Object.entries(st.hopper)) { const c = Number(a.toFixed(2)); if (c > 0.01 && !inventory.addItem(k, c)) world.addLootDrop({ x: player.x, y: player.y, kind: 'loose', entries: [{ id: k, amount: c }], createdHour: time.totalGameHours }); }
-    st.hopper = {}; st.hopperKg = 0; ui.addLog('Ресурсы из бункера забраны!'); structureUI.refreshIfOpen(getStructCtx());
+    const st = structures.findById(id); if (!st) return;
+    const n = structures.getMachineOutSlotCount ? structures.getMachineOutSlotCount(st.kind) : 0;
+    for (let i = 0; i < n; i++) {
+      const o = st.slots?.[`out_${i}`];
+      if (!o || o.amount <= 0.001) continue;
+      if (inventory.addItem(o.id, o.amount, o.durability ?? null, o)) delete st.slots[`out_${i}`];
+    }
+    if (st.hopper) {
+      for (const [k, a] of Object.entries(st.hopper)) { const c = Number(a.toFixed(2)); if (c > 0.01 && !inventory.addItem(k, c)) world.addLootDrop({ x: player.x, y: player.y, kind: 'loose', entries: [{ id: k, amount: c }], createdHour: time.totalGameHours }); }
+      st.hopper = {};
+    }
+    structures.syncMachineSlots?.(st);
+    ui.addLog('Ресурсы из бункера забраны!'); structureUI.refreshIfOpen(getStructCtx());
   },
   onToggleHideInTent: (stId) => {
     const st = structures.findById(stId); if (!st) return;
@@ -553,16 +509,25 @@ const structureUI = new StructureUI({
   onLongWait: (stId, h) => startLongWait(stId, h),
   onStartTimedGather: (nId, m) => startTimedGather(nId, m),
   onInstallFunnel: (stId) => {
-    const st = structures.findById(stId), u = st && getBarrelUpgradeDef(st, 'funnel');
+    const st = structures.findById(stId), u = st && getBarrelUpgradeDef(st, 'filter');
     if (!u?.available) return;
-    if (creativeState.enabled && creativeState.instantBuild) { structures.applyBarrelUpgrade(st, 'funnel'); ui.addLog('[Творч.] Воронка установлена!'); structureUI.refreshIfOpen(getStructCtx()); return; }
+    if (creative.state.enabled && creative.state.instantBuild) { structures.applyBarrelUpgrade(st, 'filter'); ui.addLog('[Творч.] Фильтрующая бочка установлена (фильтр 25 л)!'); structureUI.refreshIfOpen(getStructCtx()); return; }
     if (!inventory.hasIngredients(u.ingredients) || !checkCanAccelerate()) return;
-    time.startTask({ title: `Установка воронки (${u.minutes} мин)`, kind: 'build', gameSeconds: u.minutes * 60, onComplete: () => { if (inventory.consumeIngredients(u.ingredients)) { structures.applyBarrelUpgrade(st, 'funnel'); ui.addLog('Воронка установлена!'); structureUI.refreshIfOpen(getStructCtx()); } }, onInterrupt: (r) => ui.addLog(`Установка прервана: ${r}`, 'warn') });
+    time.startTask({ title: `Фильтрующая бочка (${u.minutes} мин)`, kind: 'build', gameSeconds: u.minutes * 60, onComplete: () => { if (inventory.consumeIngredients(u.ingredients)) { structures.applyBarrelUpgrade(st, 'filter'); ui.addLog('Фильтрующая бочка установлена (фильтр: 25 л)!'); structureUI.refreshIfOpen(getStructCtx()); } }, onInterrupt: (r) => ui.addLog(`Установка прервана: ${r}`, 'warn') });
   },
   onRemoveBarrelFunnel: (stId) => {
-    const st = structures.findById(stId), u = st && getBarrelUpgradeDef(st, 'funnel');
+    const st = structures.findById(stId), u = st && getBarrelUpgradeDef(st, 'filter');
     if (!u?.removable || !checkCanAccelerate()) return;
-    time.startTask({ title: 'Снятие воронки (10 мин)', kind: 'dismantle', gameSeconds: 600, onComplete: () => { structures.removeBarrelUpgrade(st, 'funnel', { inventory, world, currentGameHour: time.totalGameHours }); ui.addLog('Воронка снята.', 'warn'); structureUI.refreshIfOpen(getStructCtx()); }, onInterrupt: (r) => ui.addLog(`Снятие прервано: ${r}`, 'warn') });
+    time.startTask({ title: 'Снятие фильтра бочки (10 мин)', kind: 'dismantle', gameSeconds: 600, onComplete: () => { structures.removeBarrelUpgrade(st, 'filter', { inventory, world, currentGameHour: time.totalGameHours }); ui.addLog('Фильтрующая система бочки снята.', 'warn'); structureUI.refreshIfOpen(getStructCtx()); }, onInterrupt: (r) => ui.addLog(`Снятие прервано: ${r}`, 'warn') });
+  },
+  onReplaceBarrelFilter: (stId) => {
+    const st = structures.findById(stId);
+    if (!st || !st.hasBarrelFilter) return;
+    if (!inventory.consumeAmount('air_filter', 1, true)) { ui.addLog('Нужен 1 Воздушный фильтр!', 'warn'); return; }
+    st.barrelFilterLitersLeft = 25;
+    if (st.slots?.mod?.id === 'barrel_mod_filter') st.slots.mod.filterLitersLeft = 25;
+    ui.addLog('Фильтр в бочке заменён (ресурс: 25 л чистой воды).');
+    structureUI.refreshIfOpen(getStructCtx());
   },
   onBarrelToFlask: (stId) => {
     const st = structures.findById(stId); if (!st || st.waterLiters <= 0.02) return;
@@ -602,7 +567,7 @@ const structureUI = new StructureUI({
   },
   onStartFishing: (pId, m) => startFishing(pId, m),
   onDrillIceHole: (pId) => startDrillIceHole(pId),
-  onStartResearch: (stId, bpId) => startResearch(stId, bpId),
+  onStartResearch: (stId, bpId, durMin = null) => startResearch(stId, bpId, durMin),
   onInstallComputerModule: (k) => { const r = research.installComputerModule(k, inventory); ui.addLog(r.ok ? `Модуль установлен: ${r.label}!` : r.error, r.ok ? '' : 'warn'); structureUI.refreshIfOpen(getStructCtx()); },
   onComputeAddCpu: (stId, cpuId, qty) => {
     const st = structures.findById(stId); if (!st || !CPU_SPECS[cpuId]) return;
@@ -621,12 +586,13 @@ const structureUI = new StructureUI({
     ui.addLog(`Снято процессоров: ${rem} шт.`); structureUI.refreshIfOpen(getStructCtx());
   },
   onComputeSetCooling: (stId, mode) => { const st = structures.findById(stId); if (st) { st.coolingLevel = mode; structureUI.refreshIfOpen(getStructCtx()); } },
+  /* MAIN_COMPUTE_SLOTS_V1 */
   onComputeInstallCooling: (stId, mode) => {
     const st = structures.findById(stId);
-    if (st && creativeState.enabled && creativeState.instantBuild) {
-      if (mode === 'water') st.hasWaterCooling = true;
-      if (mode === 'cryo') st.hasCryoCooling = true;
-      st.coolingLevel = mode;
+    if (st && creative.state.enabled && creative.state.instantBuild) {
+      st.slots = st.slots || {};
+      st.slots.cool_mod = { id: mode === 'cryo' ? 'srv_mod_cryo_cooling' : 'srv_mod_water_cooling', amount: 1 };
+      structures.syncMachineSlots?.(st);
       ui.addLog(`[Творч.] Установлено охлаждение: ${mode === 'cryo' ? 'Крио' : 'Водяное'}!`);
       structureUI.refreshIfOpen(getStructCtx());
       return;
@@ -646,27 +612,33 @@ const structureUI = new StructureUI({
   onComputeRefillCoolant: (stId) => {
     const st = structures.findById(stId); if (!st) return;
     const take = Number(Math.min(40 - (st.coolantKg || 0), inventory.getTotalAmount('coolant', true), 4.0).toFixed(2));
-    if (take >= 0.1 && inventory.consumeAmount('coolant', take, true)) { st.coolantKg = Number(((st.coolantKg || 0) + take).toFixed(2)); ui.addLog(`Загружено ${take} кг Хладагента.`); }
+    if (take >= 0.1 && inventory.consumeAmount('coolant', take, true)) {
+      st.slots = st.slots || {};
+      if (st.slots.coolant?.id === 'coolant') st.slots.coolant.amount = Number((st.slots.coolant.amount + take).toFixed(3));
+      else st.slots.coolant = { id: 'coolant', amount: take };
+      structures.syncMachineSlots?.(st);
+      ui.addLog(`Загружено ${take} кг Хладагента.`);
+    }
     structureUI.refreshIfOpen(getStructCtx());
   },
+  /* LOAD_WIRED_CAPSULE_V2 */
   onLoadCapsuleFromInv: (stId, bpId) => {
-    const st = structures.findById(stId), node = research.getNode(bpId), caps = structures.getBaseResearchCapsules(st);
-    if (!node || !caps.length) { ui.addLog('Нет Исследовательской капсулы в базе!', 'warn'); return; }
-    const cap = caps[0], prog = research.getProgress(bpId), totalB = research.getTotalBytes(node);
-    const remRatio = Math.max(0, (totalB - prog.doneBytes) / Math.max(1, totalB));
+    const st = structures.findById(stId), node = research.getNode(bpId), caps = structures.getBaseResearchCapsules(st, powerGrid);
+    if (!node || !caps.length) { ui.addLog('Подключите кабелем Исследовательскую капсулу!', 'warn'); return; }
+    const cap = caps[0], remCost = research.getRemainingCost(bpId);
     const stock = research.getCapsuleStockMap(caps); let moved = 0;
-    for (const [id, fullAmt] of Object.entries(node.cost || {})) {
+    for (const [id, remNeed] of Object.entries(remCost)) {
       const c = CATALOG[id]; if (!c) continue;
       const disc = c.unit === 'шт' || c.unit === 'м';
-      const need = Math.max(0, (disc ? Math.ceil(fullAmt * remRatio) : Number((fullAmt * remRatio).toFixed(3))) - (stock[id] || 0));
-      const take = disc ? Math.min(need, Math.floor(inventory.getTotalAmount(id, true))) : Number(Math.min(need, inventory.getTotalAmount(id, true)).toFixed(3));
-      if (take <= (disc ? 0.5 : 0.005) || !inventory.consumeAmount(id, take, true)) continue;
+      const need = Math.max(0, Number((remNeed - (stock[id] || 0)).toFixed(4)));
+      const take = disc ? Math.min(Math.ceil(need), Math.floor(inventory.getTotalAmount(id, true))) : Number(Math.min(need, inventory.getTotalAmount(id, true)).toFixed(4));
+      if (take <= (disc ? 0.5 : 0.0005) || !inventory.consumeAmount(id, take, true)) continue;
       let placed = false;
       for (let i = 0; i < 25; i++) { const o = cap.slots[`s_${i}`]; if (o?.id === id && inventory.isStackable(id)) { o.amount = Number((o.amount + take).toFixed(4)); placed = true; break; } }
       if (!placed) for (let i = 0; i < 25; i++) if (!cap.slots[`s_${i}`]) { cap.slots[`s_${i}`] = { id, amount: take }; placed = true; break; }
       if (!placed) inventory.addItem(id, take); else moved++;
     }
-    ui.addLog(moved > 0 ? `Загружено позиций в Исслед. капсулу: ${moved}.` : 'Недостающих ресурсов в инвентаре нет (или капсула полна).', moved ? '' : 'warn');
+    ui.addLog(moved > 0 ? `Загружено позиций в Исследовательскую капсулу: ${moved}.` : 'Недостающих ресурсов в инвентаре нет (или капсула полна).', moved ? '' : 'warn');
     structureUI.refreshIfOpen(getStructCtx());
   },
   onProcessorCraft: (recId, speedMult = 1) => startCrafting(recId, 1, true, true, speedMult),
@@ -689,7 +661,8 @@ const structureUI = new StructureUI({
   onBioAction: (stId, act, arg) => {
     const st = structures.findById(stId), def = st && STRUCTURE_DEFS[st.kind]; if (!st || !def) return;
     if (act === 'select') { st.bioTargetId = arg; st.bioProgressPct = 0; st.bioFailHours = 0; st.bioReadyLoot = null; }
-    else if (act === 'feed') { const t = Number(Math.min(def.maxFeedKg - (st.bioFeedKg || 0), inventory.getTotalAmount(def.feedItemId, true), 2.0).toFixed(2)); if (t >= 0.1 && inventory.consumeAmount(def.feedItemId, t, true)) st.bioFeedKg = Number(((st.bioFeedKg || 0) + t).toFixed(2)); }
+    /* MAIN_BIO_FEED_SLOT_V1 */
+    else if (act === 'feed') { const t = Number(Math.min(def.maxFeedKg - (st.bioFeedKg || 0), inventory.getTotalAmount(def.feedItemId, true), 2.0).toFixed(2)); if (t >= 0.1 && inventory.consumeAmount(def.feedItemId, t, true)) { st.slots = st.slots || {}; if (st.slots.feed?.id === def.feedItemId) st.slots.feed.amount = Number((st.slots.feed.amount + t).toFixed(3)); else st.slots.feed = { id: def.feedItemId, amount: t }; structures.syncMachineSlots?.(st); } }
     else if (act === 'harvest' && st.bioReadyLoot) { const l = st.bioReadyLoot; st.bioReadyLoot = null; st.bioProgressPct = 0; grantYields({ [l.id]: l.amount }, st.x, st.y); }
     structureUI.refreshIfOpen(getStructCtx());
   },
@@ -716,7 +689,62 @@ const structureUI = new StructureUI({
     const st = structures.findById(stId); if (!st?.powered || (st.waterLiters || 0) < 1.5 || !checkCanAccelerate()) return;
     time.startTask({ title: 'Дезактивация (15 мин)', kind: 'generic', gameSeconds: 900, onComplete: () => { st.waterLiters = Number(Math.max(0, st.waterLiters - 1.5).toFixed(2)); player.radiation = Math.max(0, player.radiation - 35); ui.addLog('Радиация снижена.'); structureUI.refreshIfOpen(getStructCtx()); }, onInterrupt: (r) => ui.addLog(`Дезактивация прервана: ${r}`, 'warn') });
   },
-  onRefuelPodCoolant: (stId) => { const st = structures.findById(stId); if (!st) return; const t = Number(Math.min(10 - (st.coolantKg || 0), inventory.getTotalAmount('coolant', true), 2.0).toFixed(2)); if (t >= 0.1 && inventory.consumeAmount('coolant', t, true)) { st.coolantKg = Number(((st.coolantKg || 0) + t).toFixed(2)); structureUI.refreshIfOpen(getStructCtx()); } },
+  onWashDeconRoom: (stId) => {
+    const st = structures.findById(stId), needL = CONFIG.ENERGY?.DECON_ROOM_WATER_L || 4.0;
+    if (!st?.powered || st.waterType !== 'clean' || (st.waterLiters || 0) < needL || !checkCanAccelerate()) return;
+    time.startTask({
+      title: 'Полная дезактивация (10 мин)', kind: 'generic', gameSeconds: 600,
+      onComplete: () => {
+        st.waterLiters = Number(Math.max(0, (st.waterLiters || 0) - needL).toFixed(2));
+        if (st.waterLiters <= 0.01) { st.waterLiters = 0; st.waterType = 'none'; }
+        player.radiation = 0;
+        let washed = 0;
+        for (const obj of Object.values(inventory.slots)) {
+          if (!obj) continue;
+          if (obj.radLevel) { delete obj.radLevel; washed++; }
+          if (obj.capsuleSlots) for (const sub of Object.values(obj.capsuleSlots)) if (sub?.radLevel) { delete sub.radLevel; washed++; }
+        }
+        ui.addLog(`Дезактивация завершена: радиация игрока 0, отмыто позиций — ${washed}!`);
+        structureUI.refreshIfOpen(getStructCtx());
+      },
+      onInterrupt: (r) => ui.addLog(`Дезактивация прервана: ${r}`, 'warn'),
+    });
+  },
+  /* MAIN_NUC_POD_SLOTS_V1 */
+  onNuclearAction: (stId, act) => {
+    const st = structures.findById(stId); if (!st) return;
+    st.slots = st.slots || {};
+    if (act === 'load_ore') {
+      const t = Number(Math.min(100 - (st.uraniumOreKg || 0), inventory.getTotalAmount('uranium_ore', true), 10).toFixed(2));
+      if (t >= 0.1 && inventory.consumeAmount('uranium_ore', t, true)) {
+        if (st.slots.ore_0?.id === 'uranium_ore') st.slots.ore_0.amount = Number((st.slots.ore_0.amount + t).toFixed(3));
+        else st.slots.ore_0 = { id: 'uranium_ore', amount: t };
+        structures.syncMachineSlots?.(st);
+        ui.addLog(`Загружено ${t} кг Урановой руды.`);
+      }
+    } else if (act === 'load_fuel') {
+      const t = Number(Math.min(30 - (st.enrichedUraniumKg || 0), inventory.getTotalAmount('enriched_uranium', true), 5).toFixed(2));
+      if (t >= 0.1 && inventory.consumeAmount('enriched_uranium', t, true)) {
+        if (st.slots.fuel_0?.id === 'enriched_uranium') st.slots.fuel_0.amount = Number((st.slots.fuel_0.amount + t).toFixed(3));
+        else st.slots.fuel_0 = { id: 'enriched_uranium', amount: t };
+        structures.syncMachineSlots?.(st);
+        ui.addLog(`Загружено ${t} кг Активного урана.`);
+      }
+    } else if (act === 'load_water' || act === 'load_decon_water') {
+      const maxL = act === 'load_decon_water' ? 80 : 150;
+      const fl = inventory.findFlaskSlots(true).find(f => f.item.waterType === 'clean' && (f.item.waterLiters || 0) > 0.05);
+      if (!fl) { ui.addLog('Нужна фляга/кастрюля с Чистой водой!', 'warn'); return; }
+      const add = Number(Math.min(maxL - (st.waterLiters || 0), fl.item.waterLiters).toFixed(2));
+      if (add <= 0.01) return;
+      st.waterType = 'clean'; st.waterLiters = Number(((st.waterLiters || 0) + add).toFixed(2));
+      fl.item.waterLiters = Number(Math.max(0, fl.item.waterLiters - add).toFixed(2));
+      if (fl.item.waterLiters <= 0.01) { fl.item.waterLiters = 0; fl.item.waterType = 'none'; }
+      ui.addLog(`Залито ${add} л Чистой воды.`);
+    }
+    structureUI.refreshIfOpen(getStructCtx());
+  },
+  /* MAIN_POD_COOLANT_SLOT_V1 */
+  onRefuelPodCoolant: (stId) => { const st = structures.findById(stId); if (!st) return; const t = Number(Math.min(10 - (st.coolantKg || 0), inventory.getTotalAmount('coolant', true), 2.0).toFixed(2)); if (t >= 0.1 && inventory.consumeAmount('coolant', t, true)) { st.slots = st.slots || {}; if (st.slots.coolant?.id === 'coolant') st.slots.coolant.amount = Number((st.slots.coolant.amount + t).toFixed(3)); else st.slots.coolant = { id: 'coolant', amount: t }; structures.syncMachineSlots?.(st); structureUI.refreshIfOpen(getStructCtx()); } },
   onRefillO2StationWater: (stId) => {
     const st = structures.findById(stId), fl = inventory.findFlaskSlots(true).find(f => f.item.waterType === 'clean' && (f.item.waterLiters || 0) > 0.05);
     if (!st || !fl) { ui.addLog('Нужна фляга/кастрюля с чистой водой!', 'warn'); return; }
@@ -738,8 +766,9 @@ const structureUI = new StructureUI({
     if (cnt > 0) ui.addLog(`Заправлено баллонов O₂: ${cnt} шт.`);
     structureUI.refreshIfOpen(getStructCtx());
   },
-  onLoadCryoCoolant: (stId) => { const st = structures.findById(stId); if (!st) return; const t = Number(Math.min(15 - (st.coolantKg || 0), inventory.getTotalAmount('coolant', true), 2.0).toFixed(2)); if (t >= 0.1 && inventory.consumeAmount('coolant', t, true)) { st.coolantKg = Number(((st.coolantKg || 0) + t).toFixed(2)); ui.addLog(`Загружено ${t} кг Хладагента в Криокапсулу.`); } structureUI.refreshIfOpen(getStructCtx()); },
-  onLoadCryoBio: (stId) => { const st = structures.findById(stId); if (!st) return; const t = Math.min(12 - Math.floor(st.bioExoticStock || 0), Math.floor(inventory.getTotalAmount('bio_exotic', true)), 1); if (t >= 1 && inventory.consumeAmount('bio_exotic', t, true)) { st.bioExoticStock = Number(((st.bioExoticStock || 0) + t).toFixed(2)); ui.addLog('Загружен экзотический биоматериал (+30 сут криостазиса).'); } structureUI.refreshIfOpen(getStructCtx()); },
+  /* MAIN_CRYO_OIL_SLOTS_V1 */
+  onLoadCryoCoolant: (stId) => { const st = structures.findById(stId); if (!st) return; const t = Number(Math.min(15 - (st.coolantKg || 0), inventory.getTotalAmount('coolant', true), 2.0).toFixed(2)); if (t >= 0.1 && inventory.consumeAmount('coolant', t, true)) { st.slots = st.slots || {}; if (st.slots.coolant?.id === 'coolant') st.slots.coolant.amount = Number((st.slots.coolant.amount + t).toFixed(3)); else st.slots.coolant = { id: 'coolant', amount: t }; structures.syncMachineSlots?.(st); ui.addLog(`Загружено ${t} кг Хладагента в Криокапсулу.`); } structureUI.refreshIfOpen(getStructCtx()); },
+  onLoadCryoBio: (stId) => { const st = structures.findById(stId); if (!st) return; const t = Math.min(12 - Math.floor(st.bioExoticStock || 0), Math.floor(inventory.getTotalAmount('bio_exotic', true)), 1); if (t >= 1 && inventory.consumeAmount('bio_exotic', t, true)) { st.slots = st.slots || {}; if (st.slots.bio?.id === 'bio_exotic') st.slots.bio.amount = Math.round(st.slots.bio.amount + t); else st.slots.bio = { id: 'bio_exotic', amount: t }; structures.syncMachineSlots?.(st); ui.addLog('Загружен экзотический биоматериал (+30 сут криостазиса).'); } structureUI.refreshIfOpen(getStructCtx()); },
   onStartCryoStasis: (stId, days) => {
     const st = structures.findById(stId); if (!st?.built || !checkCanAccelerate()) return;
     if (!st.powered || (st.coolantKg || 0) <= 0.01 || (st.bioExoticStock || 0) <= 0.01) { ui.addLog('Для криостазиса нужны питание EU, Хладагент и Экзотический биоматериал!', 'danger'); return; }
@@ -775,7 +804,8 @@ const structureUI = new StructureUI({
       const add = Number(Math.min(100 - (st.inputWaterLiters || 0), fl.item.waterLiters).toFixed(2)); if (add <= 0.01) return;
       st.inputWaterType = fl.item.waterType; st.inputWaterLiters = Number(((st.inputWaterLiters || 0) + add).toFixed(2));
       fl.item.waterLiters = Number(Math.max(0, fl.item.waterLiters - add).toFixed(2)); if (fl.item.waterLiters <= 0.01) { fl.item.waterLiters = 0; fl.item.waterType = 'none'; }
-    } else if (act === 'take_oil' && (st.oilLiters || 0) >= 0.1) { const a = Number(st.oilLiters.toFixed(2)); st.oilLiters = 0; grantYields({ crude_oil: a }, st.x, st.y); }
+    /* MAIN_TAKE_OIL_SLOT_V1 */
+    } else if (act === 'take_oil' && (st.oilLiters || 0) >= 0.1) { const a = Number(st.oilLiters.toFixed(2)); if (st.slots?.out_0?.id === 'crude_oil') delete st.slots.out_0; if (st.slots?.out_1?.id === 'crude_oil') delete st.slots.out_1; structures.syncMachineSlots?.(st); grantYields({ crude_oil: a }, st.x, st.y); }
     else if (act === 'load_oil') { const t = Number(Math.min(100 - (st.oilLiters || 0), inventory.getTotalAmount('crude_oil', true), 10).toFixed(2)); if (t >= 0.1 && inventory.consumeAmount('crude_oil', t, true)) st.oilLiters = Number(((st.oilLiters || 0) + t).toFixed(2)); }
     else if (act === 'load_clean_water') {
       const fl = inventory.findFlaskSlots(true).find(f => f.item.waterType === 'clean' && (f.item.waterLiters || 0) > 0.05); if (!fl) { ui.addLog('Нужна Чистая вода!', 'warn'); return; }
@@ -795,10 +825,41 @@ const structureUI = new StructureUI({
     else if (act === 'rem_mod') { r = vehicles.removeDroneModule(st, arg, inventory); ui.addLog(r.ok ? 'Модуль снят.' : r.error, r.ok ? '' : 'warn'); }
     structureUI.refreshIfOpen(getStructCtx());
   },
+  /* ROCKET_MOVE_TO_BEACON_V1 */
   onLaunchRocket: (padId, bcId) => {
-    const pad = structures.findById(padId), bc = structures.findById(bcId); if (!pad || !bc || !checkCanAccelerate()) return;
-    const fp = vehicles.getRocketFlightPlan(pad, bc, player); if (!fp.canLaunch) { ui.addLog(fp.blocked[0], 'danger'); return; }
-    time.startTask({ title: `Перелёт на Ракете → ${bc.biomeName}`, kind: 'travel', gameSeconds: 900, onComplete: () => { pad.fuelKg = Math.max(0, Number((pad.fuelKg - fp.fuelCost).toFixed(2))); pad.wearPct = Math.min(100, Number(((pad.wearPct || 0) + 12).toFixed(1))); player.x = bc.x; player.y = bc.y + bc.radius + 0.6; ui.addLog(`Ракета прибыла в «${bc.biomeName}»!`); }, onInterrupt: (r) => ui.addLog(`Запуск отменён: ${r}`, 'warn') });
+    const pad = structures.findById(padId), bc = structures.findById(bcId);
+    if (!pad || !bc || !checkCanAccelerate()) return;
+    structures.syncMachineSlots?.(pad);
+    const fp = vehicles.getRocketFlightPlan(pad, bc, player);
+    if (!fp.canLaunch) { ui.addLog(fp.blocked[0], 'danger'); return; }
+    vehicles.mountedId = null;
+    player.vx = 0; player.vy = 0;
+    pad.vx = 0; pad.vy = 0; pad.speedMps = 0;
+    time.startTask({
+      title: `Перелёт на Ракете → ${bc.biomeName} (${fp.distKm} км)`,
+      kind: 'rocket',
+      gameSeconds: 900,
+      onComplete: () => {
+        const curFuel = pad.slots?.fuel?.id === 'fuel' ? pad.slots.fuel.amount : (pad.fuelKg || 0);
+        const leftFuel = Math.max(0, Number((curFuel - fp.fuelCost).toFixed(3)));
+        pad.slots = pad.slots || {};
+        if (leftFuel <= 0.0005) delete pad.slots.fuel;
+        else pad.slots.fuel = { id: 'fuel', amount: leftFuel };
+        pad.fuelKg = leftFuel;
+        pad.wearPct = Math.min(100, Number(((pad.wearPct || 0) + fp.wearCost).toFixed(1)));
+        const land = vehicles.computeRocketLandingPos(bc, pad, world, structures);
+        pad.x = land.x; pad.y = land.y;
+        pad.biomeName = world.getBiomeAtWorldPos(land.x, land.y).name || bc.biomeName;
+        pad.vx = 0; pad.vy = 0; pad.speedMps = 0;
+        player.x = Number((pad.x).toFixed(2));
+        player.y = Number((pad.y + (pad.radius || 1.5) + 0.55).toFixed(2));
+        player.vx = 0; player.vy = 0;
+        renderer.camX = null; renderer.camY = null;
+        world.revealFogAround(player.x, player.y, CONFIG.FOG_REVEAL_RADIUS_M || 22, true);
+        ui.addLog(`Ракета села у маяка «${bc.biomeName}» (-${fp.fuelCost} л, +${fp.wearCost}% износа).`);
+      },
+      onInterrupt: (r) => ui.addLog(`Запуск отменён: ${r}`, 'warn'),
+    });
   },
   onTriggerVictory: (mode) => {
     const biomes = new Set(); for (const ch of world.chunks.values()) biomes.add(ch.biomeId);
@@ -812,7 +873,7 @@ const structureUI = new StructureUI({
     }, () => { gameStats.sandboxMode = true; ui.addLog('Режим песочницы активен!'); });
   },
   onCreativeUnlockResearch: (bpId) => {
-    if (!creativeState.enabled) return;
+    if (!creative.state.enabled) return;
     research.unlock(bpId);
     ui.addLog(`[Творч.] Открыто исследование: «${research.getNode(bpId)?.name || bpId}»!`);
     structureUI.refreshIfOpen(getStructCtx());
@@ -820,463 +881,39 @@ const structureUI = new StructureUI({
     if (structureUI.isBuildOpen) structureUI.renderBuildMenu(research, inventory);
   },
   onOpenWorkbenchInventory: () => { ui.openInventoryWithMode({ workbench: true }); ui.renderInventoryModal(player, research, currentLightLevel); },
+  onDomeDoorAction: (domeId, doorIdx, act) => {
+    const dome = structures.findById(domeId); if (!dome) return;
+    const doors = syncDomeDoors(dome), d = doors[doorIdx]; if (!d) return;
+    if (act === 'toggle_inner') d.manualOpen = !d.manualOpen;
+    else if (act === 'toggle_outer') d.airlockManualOuterOpen = !d.airlockManualOuterOpen;
+    else if (act === 'toggle_auto') d.auto = !d.auto;
+    else if (act === 'toggle_ac') d.airlockAcOn = d.airlockAcOn === false;
+    else if (act === 'refill_filter' && inventory.consumeAmount('air_filter', 1, true)) { d.airlockFilterIntegrity = 100; ui.addLog('Фильтр шлюза заменён (100%).'); }
+    else if (act === 'refill_washer') {
+      const fl = inventory.findFlaskSlots(true).find(f => f.item.waterType === 'clean' && (f.item.waterLiters || 0) > 0.05);
+      if (fl) {
+        const add = Number(Math.min(30 - (d.airlockWashWaterL || 0), fl.item.waterLiters).toFixed(2));
+        if (add > 0.01) { d.airlockWashWaterL = Number(((d.airlockWashWaterL || 0) + add).toFixed(2)); fl.item.waterLiters = Number(Math.max(0, fl.item.waterLiters - add).toFixed(2)); if (fl.item.waterLiters <= 0.01) { fl.item.waterLiters = 0; fl.item.waterType = 'none'; } }
+      } else ui.addLog('Нужна Чистая вода!', 'warn');
+    } else if (act.startsWith('install_')) {
+      const key = act.slice(8), u = AIRLOCK_UPGRADES[key]; if (!u) return;
+      if (creative.state.enabled && creative.state.instantBuild) { structures.applyAirlockUpgrade(dome, doorIdx, key); ui.addLog(`[Творч.] Установлено: ${u.name}!`); }
+      else if (inventory.hasIngredients(u.ingredients) && checkCanAccelerate()) {
+        time.startTask({ title: `Шлюз: ${u.name}`, kind: 'dome_upgrade', gameSeconds: u.minutes * 60, onComplete: () => { if (inventory.consumeIngredients(u.ingredients)) { structures.applyAirlockUpgrade(dome, doorIdx, key); ui.addLog(`Установлено: ${u.name}!`); structureUI.refreshIfOpen(getStructCtx()); } }, onInterrupt: (r) => ui.addLog(`Прервано: ${r}`, 'warn') });
+      }
+    }
+    structureUI.refreshIfOpen(getStructCtx());
+  },
   onOpenChestInventory: (chestSt) => { ui.openInventoryWithMode({ chest: chestSt }); ui.renderInventoryModal(player, research, currentLightLevel); },
   onOpenStationInventory: (stationSt) => { ui.openInventoryWithMode({ station: stationSt }); ui.renderInventoryModal(player, research, currentLightLevel); },
+  onOpenConveyorInventory: (line) => { ui.openInventoryWithMode({ conveyor: line }); ui.renderInventoryModal(player, research, currentLightLevel); },
 });
 
-// ===== ГЛАВНОЕ МЕНЮ И СИСТЕМА СОХРАНЕНИЙ =====
-function resetTransientUIState() {
-  clearActionModes();
-  clearDebuffAlertState();
-  clearInput();
-  deathHandled = false;
-  burnTextCd = 0; tentHintCd = 0; stationUiRefreshTimer = 0;
-  hoveredTarget = null; hoveredRef = null; pinnedMobRef = null; tooltipRefreshTimer = 0;
-  hoverHideTimer = 0; pinHideTimer = 0; rightMouseDown = false; currentLightLevel = 1.0;
-  ui.toggleInventory(false); ui.toggleMap(false); ui.showDeathModal(false); ui.hideInspectTooltip();
-  structureUI.closeDismantleConfirm(); structureUI.closeActionModal(); structureUI.closeStructure(); structureUI.toggleBuildMenu(false);
-  if (typeof creativeUI !== 'undefined') creativeUI.toggle(false);
-  document.getElementById('modal-victory')?.classList.add('hidden');
-  const logEl = document.getElementById('event-log');
-  if (logEl) logEl.innerHTML = '';
-  renderer.clearWorld();
-  if (typeof atmosphere !== 'undefined') atmosphere.reset();
-}
-
-function resetAllSystemsForNewGame(seed) {
-  CONFIG.WORLD_SEED = seed;
-  Object.assign(time, new GameTime());
-  inventory.reset();
-  inventory.implantCarryBonusKg = 0;
-  player.resetState(0, 0);
-  research.reset();
-  world.reset();
-  structures.structures = [];
-  structures.tunnels = [];
-  powerGrid.cables = [];
-  logistics.lines = [];
-  entities.reset();
-  vehicles.mountedId = null;
-  vehicles._ramCd = 0;
-  gameStats.killsCount = 0; gameStats.deathsCount = 0; gameStats.craftedCount = 0; gameStats.sandboxMode = false;
-}
-
-function startNewGame(saveName) {
-  const meta = saveManager.createSaveMeta(saveName);
-  resetTransientUIState();
-  resetAllSystemsForNewGame(meta.worldSeed);
-  syncCreativeFlags();
-  ensureChunksAndSpawn(true);
-  world.revealFogAround(player.x, player.y, CONFIG.FOG_REVEAL_RADIUS_M || 22, true);
-  world.syncTentMarkers(structures);
-
-  gameSessionActive = true;
-  autoSaveTimer = 0;
-  saveManager.saveCurrentGame(getAllSystems(), meta.id);
-
-  menuUI.hasActiveSession = true;
-  menuUI.close();
-  ui.hud.lastHotbarSig = '';
-  ui.addLog(`Новая колония «${meta.name}» создана! B — стройка • M — карта • I — инвентарь • Z — спать • X — выделить.`);
-}
-
-function loadExistingSave(saveId) {
-  const snap = saveManager.loadSaveData(saveId);
-  if (!snap) {
-    ui.addLog('Не удалось загрузить сохранение (данные повреждены).', 'danger');
-    return;
-  }
-  saveManager.activeSaveId = saveId;
-  resetTransientUIState();
-  saveManager.applySnapshot(snap, getAllSystems());
-  syncCreativeFlags();
-  ensureChunksAndSpawn(true);
-  world.revealFogAround(player.x, player.y, CONFIG.FOG_REVEAL_RADIUS_M || 22, true);
-  world.syncTentMarkers(structures);
-
-  gameSessionActive = true;
-  autoSaveTimer = 0;
-  menuUI.hasActiveSession = true;
-  menuUI.close();
-  ui.hud.lastHotbarSig = '';
-
-  if (!player.alive) {
-    deathHandled = true;
-    structureUI.renderRespawnList(structures, (pt) => handlePlayerRespawn(pt), world, time);
-    ui.showDeathModal(true, player.deathReason);
-  }
-
-  const meta = saveManager.listSaves().find(s => s.id === saveId);
-  ui.addLog(`Загружено сохранение «${meta?.name || 'Колония'}» (День ${time.day}).`);
-}
-
-function openMainMenu() {
-  clearInput();
-  hoveredRef = null; hoveredTarget = null; pinnedMobRef = null;
-  ui.hideInspectTooltip();
-  if (gameSessionActive && saveManager.activeSaveId) {
-    saveManager.saveCurrentGame(getAllSystems());
-  }
-  menuUI.open({ hasActiveSession: gameSessionActive });
-}
-
-const menuUI = new MenuUI(saveManager, {
-  onOpenMenu: () => openMainMenu(),
-  onResume: () => { if (gameSessionActive) menuUI.close(); },
-  onSaveNow: () => {
-    if (!gameSessionActive || !saveManager.activeSaveId) return { ok: false };
-    const res = saveManager.saveCurrentGame(getAllSystems());
-    if (!res.ok && res.error) ui.addLog(res.error, 'danger');
-    return res;
-  },
-  onNewGame: (name) => startNewGame(name),
-  onLoadSave: (saveId) => loadExistingSave(saveId),
-  onDeleteSave: (saveId) => {
-    const deletingActive = saveId === saveManager.activeSaveId;
-    saveManager.deleteSave(saveId);
-    if (deletingActive) {
-      gameSessionActive = false;
-      menuUI.hasActiveSession = false;
-    }
-    menuUI.render();
-  },
-  onSettingsChange: (settings) => {
-    document.documentElement.lang = settings.lang || 'ru';
-  },
-});
-document.documentElement.lang = saveManager.settings.lang || 'ru';
-
-function teleportPlayerTo(x, y) {
-  const nx = Number(Number(x).toFixed(1)), ny = Number(Number(y).toFixed(1));
-  player.isHidingInTent = false; player.hidingTentId = null; player.hidingShelterKind = null;
-  player.x = nx; player.y = ny; player.vx = 0; player.vy = 0;
-  renderer.camX = null; renderer.camY = null;
-  const mv = vehicles.getMounted(structures);
-  if (mv) { mv.x = nx; mv.y = ny; }
-  ensureChunksAndSpawn(true);
-  world.revealFogAround(nx, ny, CONFIG.FOG_REVEAL_RADIUS_M || 22, true);
-  const b = world.getBiomeSampleAt(nx, ny, time.hourOfDay);
-  ui.addLog(`[Творч.] Телепорт: X=${nx}, Y=${ny} (${b.biome?.name || 'мир'}, ${time.getAmbientTemp(b.tempOffset || 0, b.isExtreme).toFixed(0)}°C).`);
-  if (ui.isMapOpen) { ui.map.mapCamX = nx; ui.map.mapCamY = ny; ui.map.renderMapModal(); }
-}
-
-function findBiomeTeleportPos(biomeId) {
-  if (biomeId === 'meadow') return { x: 0, y: 0 };
-  if (biomeId === 'north_mountains') {
-    for (let y = -1600; y >= -1920; y -= 15) if (world.isMountainBarrierAt(0, y)) return { x: 0, y: y + 18 };
-    return { x: 0, y: -1730 };
-  }
-  if (biomeId === 'south_mountains') {
-    for (let y = 1100; y <= 1420; y += 15) if (world.isMountainBarrierAt(0, y)) return { x: 0, y: y - 18 };
-    return { x: 0, y: 1230 };
-  }
-  const bands = {
-    permafrost: [-1710, -1290], tundra: [-1210, -790], forest: [-710, -290],
-    jungle: [290, 710], desert: [790, 1210],
-    magma_rifts: [760, 1230], cryo_crystals: [-1730, -760],
-    red_meadow: [-1730, 1230], scorched_wasteland: [-740, 1230],
-    toxic_forest: [-740, 740], acid_swamp: [260, 1230],
-    swamp: [-740, 740], rocky: [-1730, 1230], sea: [-1230, 740],
-  };
-  const [yMin, yMax] = bands[biomeId] || [-1700, 1200];
-  const wantCore = biomeId === 'magma_rifts' || biomeId === 'cryo_crystals';
-  let best = null, bestScore = -1;
-  const xSpan = biomeId === 'sea' ? 2400 : 1800;
-  const stepY = biomeId === 'sea' ? 45 : 60;
-  const stepX = biomeId === 'sea' ? 45 : 75;
-  for (let y = yMin; y <= yMax; y += stepY) {
-    for (let x = -xSpan; x <= xSpan; x += stepX) {
-      if (world.isMountainBarrierAt(x, y, 2.5)) continue;
-      const s = world.getBiomeSampleAt(x, y, time.hourOfDay);
-      if (s.biomeId !== biomeId) continue;
-      if (biomeId === 'sea') {
-        if (s.seaDepthM <= 0) return { x, y };
-        if (!best) best = { x, y };
-        continue;
-      }
-      if (biomeId === 'magma_rifts' && world.getWaterInfoAt(x, y).inLava) continue;
-      const sc = wantCore ? (s.depth || 0) * (s.sizePower || 0.5) : 1;
-      if (sc > bestScore) { bestScore = sc; best = { x, y }; }
-      if (!wantCore) return best;
-    }
-  }
-  if (biomeId === 'sea' && best) {
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      for (let d = 6; d <= 260; d += 6) {
-        const tx = best.x + dx * d, ty = best.y + dy * d;
-        if (world.getSeaDepthAt(tx, ty).depthM <= 0) return { x: tx, y: ty };
-      }
-    }
-  }
-  return best;
-}
-
-function giveItemCreative(id, qty = 1) {
-  const def = CATALOG[id];
-  if (!def) { ui.addLog(`Неизвестный предмет: ${id}`, 'danger'); return null; }
-  let dropped = 0;
-  if (inventory.isStackable(id)) {
-    if (!inventory.addItem(id, qty, null, { bypassContainer: true })) {
-      world.addOrMergeNearbyLooseItem(player.x, player.y, { id, amount: qty }, time.totalGameHours, true);
-      dropped = qty;
-    }
-  } else {
-    const cnt = Math.max(1, Math.floor(qty));
-    for (let i = 0; i < cnt; i++) {
-      if (!inventory.addItem(id, 1, null, { bypassContainer: true })) {
-        world.addLootDrop({ x: player.x, y: player.y, kind: 'loose', entries: [{ id, amount: 1 }], createdHour: time.totalGameHours });
-        dropped++;
-      }
-    }
-  }
-  return { name: def.name, unit: def.unit, dropped };
-}
-
-function refreshCreativeRelatedUI() {
-  saveCreativeState();
-  syncCreativeFlags();
-  if (ui.isModalOpen) ui.renderInventoryModal(player, research, currentLightLevel);
-  if (structureUI.isBuildOpen) structureUI.renderBuildMenu(research, inventory);
-  if (structureUI.isAnyOpen) structureUI.refreshIfOpen(getStructCtx());
-  if (ui.isMapOpen) ui.map.renderMapModal();
-}
-
-const creativeUI = new CreativeUI(creativeState, {
-  getContext: () => getStructCtx(),
-  onStateChange: () => refreshCreativeRelatedUI(),
-  onHealAll: () => {
-    const P = CONFIG.PLAYER;
-    player.alive = true; player.hp = P.MAX_HP; player.hunger = P.MAX_HUNGER; player.thirst = P.MAX_THIRST; player.wakefulness = P.MAX_WAKE;
-    player.bodyTemp = 20; player.sensorTempReading = 20; player.freezing = 0; player.overheating = 0; player.wetness = 0;
-    player.burningTimer = 0; player.suffocation = 0; player.cryoBurn = 0; player.acid = 0; player.toxicity = 0; player.radiation = 0;
-    player.medTolerance = 0; player.respawnShockHours = 0; player.hitSlowTimer = 0; player.hitSlowPct = 0; player.wantsForcedSleep = false;
-    ui.addLog('[Творч.] Все показатели восстановлены до 100%.');
-  },
-  onClearDebuffs: () => {
-    player.freezing = 0; player.overheating = 0; player.wetness = 0; player.burningTimer = 0;
-    player.suffocation = 0; player.cryoBurn = 0; player.acid = 0; player.toxicity = 0; player.radiation = 0;
-    player.medTolerance = 0; player.respawnShockHours = 0; player.hitSlowTimer = 0; player.hitSlowPct = 0;
-    ui.addLog('[Творч.] Все дебаффы сброшены.');
-  },
-  onForceDeath: () => {
-    creativeState.godMode = false; player.creativeGodMode = false;
-    player.hp = 0; player.alive = false; player.deathReason = 'Тест смерти (Творческий режим).';
-  },
-  onAddDebuff: (key, amt) => {
-    const pctKeys = ['freezing', 'overheating', 'suffocation', 'cryoBurn', 'radiation', 'wetness'];
-    player[key] = pctKeys.includes(key) ? Math.min(100, (player[key] || 0) + amt) : (player[key] || 0) + amt;
-    if (creativeState.enabled && creativeState.godMode) ui.addLog('[Творч.] Выключите «Бессмертие», чтобы дебафф не сбрасывался.', 'warn');
-    else ui.addLog(`[Творч.] ${key} +${amt}.`, 'warn');
-  },
-  onGiveKit: (items, label) => {
-    for (const [id, qty] of items) giveItemCreative(id, qty);
-    if (ui.isModalOpen) ui.renderInventoryModal(player, research, currentLightLevel);
-    ui.addLog(`[Творч.] Выдан набор: ${label}!`);
-  },
-  onClearInventory: () => {
-    inventory.reset();
-    if (ui.isModalOpen) ui.renderInventoryModal(player, research, currentLightLevel);
-    ui.addLog('[Творч.] Инвентарь очищен.', 'warn');
-  },
-  onGiveItem: (id, qty) => {
-    const r = giveItemCreative(id, qty);
-    if (!r) return;
-    if (ui.isModalOpen) ui.renderInventoryModal(player, research, currentLightLevel);
-    ui.addLog(`[Творч.] Выдано: ${r.name} ×${qty} ${r.unit}${r.dropped ? ' (часть упала рядом)' : ''}.`);
-  },
-  onUnlockAllResearch: () => {
-    for (const n of REGISTRY.list('research')) research.unlock(n.id);
-    refreshCreativeRelatedUI();
-    ui.addLog('[Творч.] Все исследования открыты!');
-  },
-  onResetAllResearch: () => {
-    research.reset();
-    refreshCreativeRelatedUI();
-    ui.addLog('[Творч.] Все исследования сброшены.', 'warn');
-  },
-  onUnlockResearchUpToTier: (tier) => {
-    let cnt = 0;
-    for (const n of REGISTRY.list('research')) if ((n.tier || 1) <= tier && !research.isUnlocked(n.id)) { research.unlock(n.id); cnt++; }
-    refreshCreativeRelatedUI();
-    ui.addLog(`[Творч.] Открыты технологии до Тира ${tier} (+${cnt}).`);
-  },
-  onToggleResearch: (bpId) => {
-    if (research.isUnlocked(bpId)) research.unlocked.delete(bpId);
-    else research.unlock(bpId);
-    refreshCreativeRelatedUI();
-  },
-  onTeleport: (x, y) => teleportPlayerTo(x, y),
-  onTeleportToBiome: (biomeId) => {
-    const pos = findBiomeTeleportPos(biomeId);
-    if (!pos) { ui.addLog(`[Творч.] Биом «${biomeId}» не найден в радиусе поиска.`, 'warn'); return; }
-    teleportPlayerTo(pos.x, pos.y);
-  },
-  onRevealFog: (radiusM) => {
-    world.revealFogAround(player.x, player.y, radiusM, true);
-    if (ui.isMapOpen) ui.map.renderMapCanvas();
-    ui.addLog(`[Творч.] Открыт туман войны (R=${radiusM} м).`);
-  },
-  onRevealFullMap: () => {
-    const wb = world.getWorldBounds();
-    const padY = 120;
-    const minY = wb.minY - padY, maxY = wb.maxY + padY;
-    const sideM = maxY - minY;
-    const minX = Math.round(player.x - sideM / 2), maxX = Math.round(player.x + sideM / 2);
-    world.revealFogRect(minX, minY, maxX, maxY);
-    if (ui.isMapOpen) {
-      ui.map.mapCamX = player.x;
-      ui.map.mapCamY = (minY + maxY) / 2;
-      ui.map.mapZoom = Math.max(CONFIG.MAP?.MIN_ZOOM ?? 0.12, 0.14);
-      ui.map.renderMapModal();
-    }
-    ui.addLog(`[Творч.] Открыта карта ${sideM}×${sideM} м (вся высота и столько же в ширину)!`);
-  },
-  onResetFog: () => {
-    world.fogCells.clear();
-    world.fogRevealedRects = [];
-    world.revealFogAround(player.x, player.y, CONFIG.FOG_REVEAL_RADIUS_M || 22, true);
-    if (ui.isMapOpen) ui.map.renderMapCanvas();
-    ui.addLog('[Творч.] Туман войны сброшен.', 'warn');
-  },
-  onAdvanceTime: (arg) => {
-    const curH = time.hourOfDay;
-    let deltaSec = 0;
-    if (arg === 'morning') deltaSec = (curH < 8 ? (8 - curH) : (24 - curH + 8)) * 3600;
-    else if (arg === 'night') deltaSec = (curH === 0 ? 24 : (24 - curH)) * 3600;
-    else deltaSec = Math.max(0, Number(arg) || 0) * 3600;
-    time.totalGameSeconds += deltaSec;
-    world.updateLakesIce(Math.min(deltaSec, 12 * 3600), getAmbientAtPlayer(), time);
-    world.updateTreesInLoadedChunks(getAmbientAtPlayer(), structures, time);
-    ui.addLog(`[Творч.] Время: День ${time.day}, ${time.getFormattedClock()} (${time.getSeason().name}).`);
-  },
-  onSetWeather: (skyIdx, windArg) => {
-    const skyList = ['clear', 'partly', 'overcast', 'rain_light', 'rain_med', 'rain_heavy'];
-    const windList = ['calm', 'light', 'medium', 'strong', 'storm'];
-    if (typeof skyIdx === 'number') {
-      time.skyIdx = skyIdx; time.targetSkyIdx = skyIdx; time.skyKey = skyList[skyIdx] || 'partly';
-      time.nextWeatherStepSec = time.totalGameSeconds + 6 * 3600;
-      time.nextTargetRollSec = time.totalGameSeconds + 8 * 3600;
-    }
-    if (windArg === 'storm_on') {
-      for (const k of ['normal', 'extreme']) {
-        time.storms[k] = { ...time.storms[k], startSec: time.totalGameSeconds - 4 * 3600, endSec: time.totalGameSeconds + 16 * 3600 };
-      }
-      time.skyIdx = 5; time.targetSkyIdx = 5; time.skyKey = 'rain_heavy';
-      time.windLevel = 4; time.targetWindLevel = 4; time.windId = 'storm'; time.windSpeedMs = 22.0;
-      ui.addLog('[Творч.] Вызвана БУРЯ!', 'danger');
-    } else if (windArg === 'storm_off') {
-      time.storms.normal = time.scheduleNextStorm(false, time.totalGameSeconds + 24 * 3600);
-      time.storms.extreme = time.scheduleNextStorm(true, time.totalGameSeconds + 24 * 3600);
-      time.windLevel = 1; time.targetWindLevel = 1; time.windId = 'light'; time.windSpeedMs = 3.2;
-      ui.addLog('[Творч.] Буря остановлена.');
-    } else if (typeof windArg === 'number') {
-      time.windLevel = windArg; time.targetWindLevel = windArg; time.windId = windList[windArg] || 'light';
-      const wi = time.getWindInfo();
-      time.windSpeedMs = Number(((wi.minMs + wi.maxMs) / 2).toFixed(1));
-    }
-  },
-  onRefillBase: () => {
-    let cnt = 0;
-    for (const st of structures.structures) {
-      if (!st.built || Math.hypot(st.x - player.x, st.y - player.y) > 65) continue;
-      const def = STRUCTURE_DEFS[st.kind];
-      if (st.kind === 'battery') st.energyEu = CONFIG.ENERGY.BATTERY_CAPACITY_EU;
-      else if (st.kind === 'survival_pod') { st.podEnergyEu = 3000; st.coolantKg = 10; st.filterIntegrity = 100; }
-      else if (st.kind === 'coal_generator') { st.slots.fuel = { id: 'fuel', amount: def.fuelMaxKg || 30 }; structures.syncFuelFields(st); }
-      else if (st.kind === 'crystal_generator') st.crystalHoursLeft = Math.max(st.crystalHoursLeft || 0, 240);
-      else if (st.kind === 'magma_generator') st.magmaHoursLeft = Math.max(st.magmaHoursLeft || 0, 240);
-      else if (st.kind === 'campfire' || st.kind === 'furnace') { st.slots.fuel = { id: 'coal', amount: def.fuelMaxKg || 20 }; structures.syncFuelFields(st); }
-      else if (st.kind === 'dome' || st.kind === 'composite_dome') { st.filterIntegrity = 100; if (st.hasRoofFunnel) { st.waterLiters = 200; st.waterType = 'clean'; } }
-      else if (st.kind === 'wooden_barrel' || st.kind === 'metal_cistern') { st.waterLiters = getWaterTankMaxLiters(st); st.waterType = 'clean'; }
-      else if (st.kind === 'water_purifier') { st.filterIntegrity = 100; st.waterLiters = 100; st.waterType = 'clean'; }
-      else if (st.kind === 'decon_station') { st.waterLiters = 50; st.waterType = 'clean'; }
-      else if (st.kind === 'research_computer' || st.kind === 'server_rack') { st.waterLiters = 100; st.waterType = 'clean'; st.coolantKg = 40; }
-      else if (st.kind === 'rover') { st.fuelKg = 50; st.wearPct = 0; }
-      else if (st.kind === 'drone') { st.energyEu = vehicles.getDroneStats(st).maxEnergyEu; st.wearPct = 0; }
-      else if (st.kind === 'rocket_pad') { st.fuelKg = 100; st.wearPct = 0; }
-      else if (st.kind === 'quantum_beacon') { st.beaconChargeEu = 50000; st.beaconReady = true; }
-      if (def?.reagentId) st.reagentKg = def.maxReagentKg || 10;
-      if (def?.bioStationType) st.bioFeedKg = def.maxFeedKg || 10;
-      cnt++;
-    }
-    for (const obj of Object.values(inventory.slots)) {
-      const def = obj && CATALOG[obj.id];
-      if (!def) continue;
-      if (def.usesCharge) obj.chargeEu = def.maxChargeEu || CONFIG.DEVICE_CHARGE.DEFAULT_CAPACITY_EU;
-      if (def.usesCoolant) obj.coolantCharge = 100;
-      if (def.usesFilter) obj.filterCharge = 100;
-    }
-    refreshCreativeRelatedUI();
-    ui.addLog(`[Творч.] Заряжено и заправлено структур рядом: ${cnt} (+ все гаджеты в инвентаре).`);
-  },
-  onFinishAllProjections: () => {
-    let cnt = 0;
-    const angDist = (a, b) => { let d = Math.abs(a - b) % (Math.PI * 2); return d > Math.PI ? Math.PI * 2 - d : d; };
-    for (const st of structures.structures) if (!st.built && Math.hypot(st.x - player.x, st.y - player.y) <= 80) { finishStructInstant(st); cnt++; }
-    for (const c of powerGrid.cables) if (!c.built && Math.hypot(c.ax - player.x, c.ay - player.y) <= 95) { c.deliveredM = c.lengthM; c.built = true; cnt++; }
-    for (const l of logistics.lines) if (!l.built && Math.hypot(l.ax - player.x, l.ay - player.y) <= 95) { l.deliveredIronKg = l.needIronKg; l.built = true; cnt++; }
-    for (const t of structures.tunnels) {
-      if (t.built || Math.hypot(t.ax - player.x, t.ay - player.y) > 95) continue;
-      t.built = true;
-      const dA = structures.findById(t.fromDomeId), dB = structures.findById(t.toDomeId);
-      if (dA && !dA.entrances.some(a => angDist(a, t.angA) < 0.35)) dA.entrances.push(t.angA);
-      if (dB && !dB.entrances.some(a => angDist(a, t.angB) < 0.35)) dB.entrances.push(t.angB);
-      cnt++;
-    }
-    refreshCreativeRelatedUI();
-    ui.addLog(`[Творч.] Достроено проекций вокруг: ${cnt}.`);
-  },
-  onClearNearbyHostiles: () => {
-    const kM = entities.monsters.filter(m => Math.hypot(m.x - player.x, m.y - player.y) > 30);
-    const kH = entities.hives.filter(h => Math.hypot(h.x - player.x, h.y - player.y) > 30);
-    const kA = entities.animals.filter(a => !(a.behavior === 'predator' && Math.hypot(a.x - player.x, a.y - player.y) <= 30));
-    const rem = (entities.monsters.length - kM.length) + (entities.hives.length - kH.length) + (entities.animals.length - kA.length);
-    entities.monsters = kM; entities.hives = kH; entities.animals = kA;
-    entities.projectiles = entities.projectiles.filter(p => !p.fromEnemy);
-    entities.puddles = entities.puddles.filter(p => !p.fromEnemy);
-    ui.addLog(`[Творч.] Удалено врагов/ульев/хищников в 30 м: ${rem}.`);
-  },
-  onSpawnEntity: (kind, id) => {
-    const dist = kind === 'animal' ? 6.0 : 5.0;
-    const ang = player.facingRad || 0;
-    const sx = Number((player.x + Math.cos(ang) * dist).toFixed(2)), sy = Number((player.y + Math.sin(ang) * dist).toFixed(2));
-    if (world.isMountainBarrierAt(sx, sy, 1.5)) { ui.addLog('[Творч.] Нельзя спавнить в горах!', 'warn'); return; }
-    const bId = world.getBiomeSampleAt(sx, sy, time.hourOfDay).biomeId || 'meadow';
-    if (kind === 'monster') {
-      const m = entities.createMonsterInstance(id, sx, sy, bId, null);
-      if (m) ui.addLog(`[Творч.] Заспавнен: ${m.name}.`);
-    } else if (kind === 'hive') {
-      const bioItemId = bId === 'red_meadow' ? 'bio_exotic' : ['magma_rifts', 'cryo_crystals', 'acid_swamp', 'toxic_forest', 'desert', 'scorched_wasteland'].includes(bId) ? 'bio_rare' : 'bio_common';
-      const maxHp = bioItemId === 'bio_exotic' ? 240 : bioItemId === 'bio_rare' ? 175 : 120;
-      const hive = { id: `hv_cr_${crSpawnSeq++}`, biomeId: bId, name: 'Улей (Творч.)', x: sx, y: sy, radius: 1.1, hp: maxHp, maxHp, armor: 0, bioItemId, bioStock: 10, maxBioStock: 10, spawnTimerSec: 20, maxMobs: 2 };
-      entities.hives.push(hive);
-      entities.spawnHiveDefender(hive, world);
-      entities.bumpIds();
-      ui.addLog('[Творч.] Заспавнен Улей с защитником.');
-    } else if (kind === 'animal') {
-      const def = REGISTRY.get('animals', id);
-      if (!def) return;
-      const sizeMult = Number((0.80 + Math.random() * 0.45).toFixed(2));
-      const scale = Number(((def.baseScale || 1.0) * sizeMult).toFixed(2));
-      const maxHp = Math.max(5, Math.round(((def.hpRange[0] + def.hpRange[1]) / 2) * sizeMult));
-      entities.animals.push({
-        id: `an_cr_${crSpawnSeq++}`, herdId: null, typeKey: def.id, name: def.name, icon: def.icon || def.id,
-        sizeMult, scale,
-        behavior: def.behavior || 'skittish', x: sx, y: sy, homeX: sx, homeY: sy, hp: maxHp, maxHp,
-        speedKmh: Number(((def.speedKmhRange[0] + def.speedKmhRange[1]) / 2).toFixed(2)),
-        damage: Math.max(1, Math.round(((def.damageRange[0] + def.damageRange[1]) / 2) * sizeMult)),
-        aggroRange: def.aggroRange || 0, fleeRange: def.fleeRange || 0,
-        fleeHpPct: 0.22, lowHpFleeing: false, senseMult: 1.0, sensePhase: 0, senseFreq: 0.35,
-        attackCd: def.attackCd || 1.15, attackTimer: 0, provokedTimer: 0, fleeTimer: 0,
-        fleeOffsetRad: 0, fleeDirTimer: 0, wasFleeing: false, postFleeCooldown: 0,
-        hitSlowPct: 0, hitSlowTimer: 0, retreating: false, envRetreatTimer: 0,
-        wallSlideSign: 1, wanderAngle: Math.random() * Math.PI * 2, wanderTimer: 2,
-      });
-      entities.bumpIds();
-      ui.addLog(`[Творч.] Заспавнено животное: ${def.name}.`);
-    }
-  },
-});
+debuffs = createDebuffAlertController(app);
+area = createAreaController(app);
+combat = createCombatController(app);
+session = createSessionController(app);
+creative = createCreativeController(app);
 window.addEventListener('beforeunload', () => {
   if (gameSessionActive && saveManager.activeSaveId) saveManager.saveCurrentGame(getAllSystems());
 });
@@ -1286,7 +923,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('blur', () => clearInput());
 
 function checkCanAccelerate() {
-  if (debuffPauseActive && !ui.isDebuffAlertOpen) clearDebuffAlertState();
+  if (debuffs.isPaused && !ui.isDebuffAlertOpen) debuffs.clear();
   if (time.activeTask) { ui.addLog('Уже выполняется другое действие (нажмите Esc для отмены).', 'warn'); return false; }
   if (entities.hasActiveThreat(player, structures)) { ui.addLog('Нельзя ускорять время: за вами гонится враг!', 'danger'); return false; }
   if (player.burningTimer > 0) { ui.addLog('Сначала сойдите с огня!', 'danger'); return false; }
@@ -1318,8 +955,8 @@ function handleQuickEquipToggle(slotId) {
   };
 
   // 1. Ctrl+ПКМ по одежде или датчику, надетым на игроке -> снять в инвентарь
-  if (EQUIP_SLOT_IDS.includes(slotId) || slotId.startsWith('sensor-')) {
-    const freeSlot = inventory.findFreeInventorySlot();
+  if (EQUIP_SLOT_IDS.includes(slotId) || slotId.startsWith('sensor-') || slotId.startsWith('mod-')) {
+    const freeSlot = inventory.findFreeInventorySlot(obj.id);
     if (!freeSlot) { ui.addLog('Нет свободной ячейки в инвентаре, чтобы снять предмет!', 'warn'); return; }
     const doUnequip = () => {
       inventory.slots[freeSlot] = inventory.slots[slotId];
@@ -1373,212 +1010,7 @@ function handleQuickEquipToggle(slotId) {
   }
 }
 
-// ===== МАССОВЫЕ ДЕЙСТВИЯ ПО ВЫДЕЛЕННОЙ ТЕРРИТОРИИ (X) =====
-function runAreaStepTask({ title, kind = 'gather', steps, totalMinutes, onStep, onSummary }) {
-  if (!steps?.length || !checkCanAccelerate()) return;
-  if (!inventory.getOverloadInfo().canMove) {
-    ui.addLog('Критический перегруз (>150%) — нельзя ходить по выделенной зоне!', 'danger');
-    return;
-  }
 
-  let nextIdx = 0;
-  let doneCount = 0;
-  let stopped = false;
-
-  const moveNearTarget = (tx, ty) => {
-    player.facingRad = Math.atan2(ty - player.y, tx - player.x);
-    const c1 = structures.constrainMovementByDomes(player.x, player.y, tx, ty);
-    const c2 = world.constrainMovementByWater(player.x, player.y, c1.x, c1.y);
-    player.x = c2.x;
-    player.y = c2.y;
-  };
-
-  const executeNext = () => {
-    const st = steps[nextIdx++];
-    if (!st) return false;
-    moveNearTarget(st.x, st.y);
-    const res = onStep(st);
-    if (res === 'done') doneCount++;
-    else if (res === 'stop') { stopped = true; return false; }
-    return true;
-  };
-
-  time.startTask({
-    title: `${title} (${formatDurationMin(totalMinutes)})`,
-    kind,
-    gameSeconds: Math.max(30, Math.round(totalMinutes * 60)),
-    onProgress: (pct) => {
-      const elapsedMin = pct * totalMinutes;
-      while (!stopped && nextIdx < steps.length && elapsedMin >= steps[nextIdx].endMin) {
-        if (!executeNext()) break;
-      }
-    },
-    onComplete: () => {
-      while (!stopped && nextIdx < steps.length) {
-        if (!executeNext()) break;
-      }
-      onSummary?.(doneCount, steps.length);
-    },
-    onInterrupt: (reason) => ui.addLog(`${title} прервано (${doneCount}/${steps.length}): ${reason}`, 'danger'),
-  });
-}
-
-function startAreaGather(selectedKeys, analysis) {
-  const plan = planAreaGather(selectedKeys, analysis, player);
-  if (!plan) { ui.addLog('В зоне нет доступных ресурсов для сбора.', 'warn'); return; }
-  runAreaStepTask({
-    title: 'Сбор ресурсов в зоне',
-    kind: 'gather',
-    steps: plan.steps,
-    totalMinutes: plan.totalMinutes,
-    onStep: (st) => {
-      if (st.isLoot) {
-        const drop = world.lootDrops.find(d => d.id === st.nodeId);
-        if (!drop) return 'skip';
-        const left = [];
-        let gotAny = false;
-        for (const e of (drop.entries || [])) {
-          if (!e || e.amount <= 0) continue;
-          const def = CATALOG[e.id];
-          if (def?.requiresContainer && !inventory.creativeNoOverload) {
-            const fit = inventory.getMaxAmountForWeight(e.id, e.amount, inventory.getLiquidBioCapacityKg(), inventory.getStoredLiquidBioWeightKg());
-            if (fit <= 0.0005) { left.push(e); continue; }
-            if (inventory.addItem(e.id, fit, e.durability ?? null, e)) {
-              gotAny = true;
-              const rem = Number((e.amount - fit).toFixed(4));
-              if (rem > 0.0005) left.push({ ...e, amount: rem });
-            } else left.push(e);
-            continue;
-          }
-          if (inventory.addItem(e.id, e.amount, e.durability ?? null, e)) gotAny = true;
-          else left.push(e);
-        }
-        if (!left.length) world.removeLootDrop(drop.id);
-        else drop.entries = left;
-        if (gotAny) renderer.spawnFloatText(drop.x, drop.y - 0.6, '+подобрано', '#fde047');
-        if (!inventory.getOverloadInfo().canMove) { time.cancelTask('критический перегруз (>150%)!'); return 'stop'; }
-        return gotAny ? 'done' : 'skip';
-      }
-      const node = world.findNodeById(st.nodeId)?.node;
-      if (!node) return 'skip';
-      if (!st.isTimed) {
-        grantYields(node.yields, node.x, node.y, true, node.radLevel ? { radLevel: node.radLevel } : null);
-        world.removeNode(node.id);
-      } else {
-        const cat = node.gatherCategory || 'stone';
-        const tool = inventory.findBestToolFor(cat);
-        const eff = tool ? tool.eff : (node.requiresTool ? 0 : 0.4);
-        if (eff <= 0) { time.cancelTask('инструмент сломался!'); return 'stop'; }
-        const res = world.extractFromNode(node, node.remainingKg || 9999);
-        if (tool) {
-          const wear = Math.max(1, Math.round(st.durationMin / 10));
-          if (inventory.damageSlotTool(tool.slotId, wear)) ui.addLog(`${tool.def.name} сломался!`, 'danger');
-        }
-        if (res.totalTakenKg > 0) grantYields(res.takenMap, node.x, node.y, true, node.radLevel ? { radLevel: node.radLevel } : null);
-      }
-      if (!inventory.getOverloadInfo().canMove) { time.cancelTask('критический перегруз (>150%)!'); return 'stop'; }
-      return 'done';
-    },
-    onSummary: (done) => ui.addLog(done > 0 ? `Сбор завершён: обработано объектов — ${done}.` : 'Ничего не собрано.', done ? '' : 'warn'),
-  });
-}
-
-function startAreaPlant(rect, sproutEntry) {
-  const plan = planAreaPlant(rect, sproutEntry, { player, world, structures, time, ambientTemp: getAmbientAtPlayer() });
-  if (!plan) { ui.addLog('Нет ростков или подходящих мест в выделенной зоне.', 'warn'); return; }
-  runAreaStepTask({
-    title: `Посадка: ${sproutEntry.name}`,
-    kind: 'gather',
-    steps: plan.steps,
-    totalMinutes: plan.totalMinutes,
-    onStep: (pt) => {
-      if (inventory.getTotalAmount(sproutEntry.itemId, true) < 1) { time.cancelTask('ростки закончились!'); return 'stop'; }
-      const smp = world.getBiomeSampleAt(pt.x, pt.y, time.hourOfDay);
-      const bAmb = time.getAmbientTemp(smp.tempOffset, smp.isExtreme);
-      const fx = structures.getEnvironmentEffectsAt(pt.x, pt.y, bAmb);
-      const chk = world.canPlantAt(pt.x, pt.y, (fx.overrideTemp ?? bAmb) + fx.tempBonus, structures, sproutEntry.speciesKey);
-      if (!chk.ok) return 'skip';
-      if (!inventory.consumeAmount(sproutEntry.itemId, 1, true)) { time.cancelTask('ростки закончились!'); return 'stop'; }
-      const pl = sproutEntry.isCrop
-        ? world.plantCrop(pt.x, pt.y, sproutEntry.speciesKey)
-        : world.plantSprout(pt.x, pt.y, sproutEntry.speciesKey);
-      if (pl) renderer.spawnFloatText(pl.x, pl.y - 0.5, `+${sproutEntry.name}`, '#4ade80');
-      return 'done';
-    },
-    onSummary: (done) => ui.addLog(`Посажено «${sproutEntry.name}»: ${done} шт.`),
-  });
-}
-
-function startAreaFertilize(plants) {
-  const plan = planAreaFertilize(plants, player);
-  if (!plan) { ui.addLog('Нет неудобренных ростков или не хватает Компоста!', 'warn'); return; }
-  runAreaStepTask({
-    title: 'Удобрение компостом',
-    kind: 'gather',
-    steps: plan.steps,
-    totalMinutes: plan.totalMinutes,
-    onStep: (st) => {
-      const node = world.findNodeById(st.nodeId)?.node;
-      if (!node || !node.isPlanted || node.fertilized) return 'skip';
-      if (!inventory.consumeAmount('compost', COMPOST_KG_PER_PLANT, true)) { time.cancelTask('закончился Компост!'); return 'stop'; }
-      world.fertilizePlant(node);
-      renderer.spawnFloatText(node.x, node.y - 0.6, 'Удобрено ×1.6', '#4ade80');
-      return 'done';
-    },
-    onSummary: (done) => ui.addLog(`Удобрено растений компостом: ${done} шт (ускорение роста ×1.6).`),
-  });
-}
-
-function startAreaHarvest(plants) {
-  const plan = planAreaHarvest(plants, player);
-  if (!plan) { ui.addLog('Нет созревшего урожая в выделенной зоне.', 'warn'); return; }
-  runAreaStepTask({
-    title: 'Сбор урожая в зоне',
-    kind: 'gather',
-    steps: plan.steps,
-    totalMinutes: plan.totalMinutes,
-    onStep: (st) => {
-      const node = world.findNodeById(st.nodeId)?.node;
-      if (!node || node.harvested || (node.isPlanted && node.stage === 'sprout')) return 'skip';
-      const knife = inventory.findBestToolFor('harvest');
-      if (knife && knife.eff >= 1.0 && inventory.damageSlotTool(knife.slotId, 1)) ui.addLog(`${knife.def.name} сломался!`, 'danger');
-      node.harvested = true;
-      if (node.isCrop) { grantYields(node.harvestYields, node.x, node.y, true); world.removeNode(node.id); }
-      else { if (node.isPlanted) node.fruitTimerHours = 0; grantYields(node.harvestYields, node.x, node.y, true); }
-      if (!inventory.getOverloadInfo().canMove) { time.cancelTask('критический перегруз (>150%)!'); return 'stop'; }
-      return 'done';
-    },
-    onSummary: (done) => ui.addLog(`Собран урожай с ${done} растений.`),
-  });
-}
-
-function startAreaCut(plants) {
-  const plan = planAreaCut(plants, player);
-  if (!plan) { ui.addLog('Нет растений для срезки в выделенной зоне.', 'warn'); return; }
-  runAreaStepTask({
-    title: 'Срезка растений в зоне',
-    kind: 'gather',
-    steps: plan.steps,
-    totalMinutes: plan.totalMinutes,
-    onStep: (st) => {
-      const node = world.findNodeById(st.nodeId)?.node;
-      if (!node) return 'skip';
-      const chopTool = inventory.findBestToolFor('bush') || inventory.findBestToolFor('wood');
-      if (chopTool && inventory.damageSlotTool(chopTool.slotId, 1)) ui.addLog(`${chopTool.def.name} сломался!`, 'danger');
-      const tot = (node.isPlanted && node.stage === 'sprout')
-        ? { [node.sproutItemId || 'bush_sprout']: 1 }
-        : { ...node.chopYields };
-      if (!node.harvested && (!node.isPlanted || node.stage === 'adult')) {
-        for (const [k, v] of Object.entries(node.harvestYields || {})) tot[k] = Number(((tot[k] || 0) + v).toFixed(2));
-      }
-      grantYields(tot, node.x, node.y, true);
-      world.removeNode(node.id);
-      if (!inventory.getOverloadInfo().canMove) { time.cancelTask('критический перегруз (>150%)!'); return 'stop'; }
-      return 'done';
-    },
-    onSummary: (done) => ui.addLog(`Срезано растений: ${done} шт.`),
-  });
-}
 
 function startTimedGather(nodeId, totalMinutes) {
   if (!checkCanAccelerate() || totalMinutes < 5) return;
@@ -1595,6 +1027,14 @@ function startTimedGather(nodeId, totalMinutes) {
     totalMinedKg += res.totalTakenKg;
     if (curTool && (ticksDone % 2 === 1) && inventory.damageSlotTool(curTool.slotId, 1)) ui.addLog(`${curTool.def.name} сломался!`, 'danger');
     if (res.totalTakenKg > 0) grantYields(res.takenMap, node.x, node.y, true, node.radLevel ? { radLevel: node.radLevel } : null);
+    if ((node.radLevel || 0) > 0 || node.primaryResource === 'uranium_ore' || (res.takenMap?.uranium_ore || 0) > 0) {
+      const dustGain = node.primaryResource === 'uranium_ore' ? 0.45 : 0.12;
+      for (const sid of ['head', 'respirator', 'outerwear', 'armor', 'backpack']) {
+        const eq = inventory.slots[sid];
+        if (eq) eq.radLevel = Number(Math.min(6.0, (eq.radLevel || 0) + dustGain).toFixed(2));
+      }
+      if (curTool?.item) curTool.item.radLevel = Number(Math.min(6.0, (curTool.item.radLevel || 0) + dustGain).toFixed(2));
+    }
     return res.depleted ? 'depleted' : 'ok';
   };
   time.startTask({
@@ -1706,8 +1146,16 @@ function startFastTravel(plan) {
   });
 }
 
+/* CREATIVE_CABLE_DOME_V1 */
 function runCableBuild(id) {
-  const c = powerGrid.findCableById(id); if (!c || c.built || !checkCanAccelerate()) return;
+  const c = powerGrid.findCableById(id); if (!c || c.built) return;
+  if (creative.state.enabled && creative.state.instantBuild) {
+    c.deliveredM = c.lengthM; c.built = true;
+    structureUI.closeStructure();
+    ui.addLog(`[Творч.] Кабель проложен бесплатно (${c.lengthM} м)!`);
+    return;
+  }
+  if (!checkCanAccelerate()) return;
   const take = Math.min(Math.floor(inventory.getTotalAmount('cable', true)), c.lengthM - c.deliveredM);
   if (take <= 0) { ui.addLog('Нет медного кабеля!', 'warn'); return; }
   time.startTask({ title: `Прокладка кабеля (${take} м)`, kind: 'cable', gameSeconds: Math.max(2, take * 2) * 60, onComplete: () => { const r = powerGrid.deliverCableMeters(c, inventory); structureUI.refreshIfOpen(getStructCtx()); if (r.finished) { structureUI.closeStructure(); ui.addLog('Кабель подключён!'); } }, onInterrupt: (r) => ui.addLog(`Прокладка прервана: ${r}`, 'warn') });
@@ -1715,7 +1163,14 @@ function runCableBuild(id) {
 
 function startDomeUpgrade(domeId, key) {
   const dome = structures.findById(domeId), u = dome?.built && getDomeUpgradeDef(dome, key);
-  if (!u?.available || !inventory.hasIngredients(u.ingredients) || !checkCanAccelerate()) return;
+  if (!u?.available) return;
+  if (creative.state.enabled && creative.state.instantBuild) {
+    structures.applyDomeUpgrade(dome, key);
+    ui.addLog(`[Творч.] Установлено бесплатно: ${u.name}!`);
+    structureUI.refreshIfOpen(getStructCtx());
+    return;
+  }
+  if (!inventory.hasIngredients(u.ingredients) || !checkCanAccelerate()) return;
   time.startTask({ title: `Купол: ${u.name}`, kind: 'dome_upgrade', gameSeconds: u.minutes * 60, onComplete: () => { if (inventory.consumeIngredients(u.ingredients)) { structures.applyDomeUpgrade(dome, key); ui.addLog(`Установлено: ${u.name}!`); structureUI.refreshIfOpen(getStructCtx()); } }, onInterrupt: (r) => ui.addLog(`Монтаж прерван: ${r}`, 'warn') });
 }
 
@@ -1739,7 +1194,7 @@ function startGradualDismantle(stId) {
 function runBuildSequence(stId) {
   const st = structures.findById(stId);
   if (!st || st.built) return;
-  if (creativeState.enabled && creativeState.instantBuild) { finishStructInstant(st); structureUI.closeStructure(); ui.addLog(`[Творч.] Построено: ${STRUCTURE_DEFS[st.kind]?.name || st.name}!`); return; }
+  if (creative.state.enabled && creative.state.instantBuild) { creative.finishStructInstant(st); structureUI.closeStructure(); ui.addLog(`[Творч.] Построено: ${STRUCTURE_DEFS[st.kind]?.name || st.name}!`); return; }
   if (!checkCanAccelerate()) return;
   const plan = structures.getNextChunkPlan(st, inventory);
   if (!plan) { ui.addLog('Нет ресурсов для внесения в проекцию.', 'warn'); return; }
@@ -1774,43 +1229,51 @@ function runBuildSequence(stId) {
   });
 }
 
-function startResearch(stId, bpId) {
+/* START_RESEARCH_DURATION_V2 */
+function startResearch(stId, bpId, durationMin = null) {
   if (currentLightLevel < CONFIG.DARKNESS_THRESHOLD) { ui.addLog('Слишком темно для исследований!', 'danger'); return; }
   const st = structures.findById(stId), node = research.getNode(bpId);
   if (!st || !node || !checkCanAccelerate()) return;
 
-  const isComputer = st.kind === 'research_computer';
+  const isMonitor = st.kind === 'research_computer';
   const totalB = research.getTotalBytes(node);
+  const freeRes = Boolean(research.creativeFreeResearch);
 
-  // ===== РУЧНОЙ СТОЛ (1 Гц = 1 Б/мин, ресурсы из инвентаря) =====
-  if (!isComputer) {
+  // ===== РУЧНЫЕ СТОЛЫ (Исследовательский стол / Продвинутый стол, 1 Бит/сек) =====
+  if (!isMonitor) {
     const prog = research.getProgress(bpId);
     if (!prog.paid) {
-      if (!inventory.hasIngredients(node.cost)) { ui.addLog('Недостаточно ресурсов для исследования!', 'warn'); return; }
-      if (!inventory.consumeIngredients(node.cost)) return;
+      if (!freeRes) {
+        if (!inventory.hasIngredients(node.cost)) { ui.addLog('Недостаточно ресурсов для исследования!', 'warn'); return; }
+        if (!inventory.consumeIngredients(node.cost)) return;
+      }
       research.setDoneBytes(bpId, prog.doneBytes, true);
       structureUI.refreshIfOpen(getStructCtx());
       ui.renderInventoryModal(player, research, currentLightLevel);
     }
     const startB = research.getProgress(bpId).doneBytes;
-    const remSec = research.getRemainingSeconds(bpId, 1);
-    let minsDone = 0;
+    const remSec = Math.max(10, research.getRemainingSeconds(bpId, 1));
+    const chosenSec = durationMin ? Math.max(10, Math.min(remSec, Math.round(durationMin * 60))) : remSec;
+    const finishesThisRun = chosenSec >= remSec - 1;
 
     time.startTask({
       title: `Исследование (1 Бит/сек): ${node.name}`,
       kind: 'research',
-      gameSeconds: remSec,
+      gameSeconds: chosenSec,
       onProgress: (pct) => {
-        const curMin = Math.floor((pct * remSec) / 60);
-        if (curMin > minsDone) {
-          minsDone = curMin;
-          research.setDoneBytes(bpId, Math.min(totalB, startB + minsDone), true);
-        }
+        const gainedB = (pct * chosenSec) / 60;
+        research.setDoneBytes(bpId, Math.min(totalB, startB + gainedB), true);
         if (currentLightLevel < CONFIG.DARKNESS_THRESHOLD) time.cancelTask('стало слишком темно (<25% света)!');
       },
       onComplete: () => {
-        research.unlock(node.id);
-        ui.addLog(`Изучен чертёж: «${node.name}» (${formatBytes(totalB)})!`);
+        const nextB = Math.min(totalB, startB + chosenSec / 60);
+        if (finishesThisRun || nextB >= totalB - 0.05) {
+          research.unlock(node.id);
+          ui.addLog(`Изучена технология: «${node.name}» (${formatBytes(totalB)})!`);
+        } else {
+          research.setDoneBytes(bpId, nextB, true);
+          ui.addLog(`Сессия исследования завершена: «${node.name}» (${research.getProgressPct(bpId)}%).`);
+        }
         structureUI.refreshIfOpen(getStructCtx());
         ui.renderInventoryModal(player, research, currentLightLevel);
       },
@@ -1822,23 +1285,35 @@ function startResearch(stId, bpId) {
     return;
   }
 
-  // ===== КОМПЬЮТЕР + КЛАСТЕР СЕРВЕРНЫХ + ИССЛЕДОВАТЕЛЬСКАЯ КАПСУЛА =====
-  const capsules = structures.getBaseResearchCapsules(st);
-  if (!capsules.length) { ui.addLog('Для Компьютера нужна Исследовательская капсула в базе!', 'danger'); return; }
+  // ===== ИССЛЕДОВАТЕЛЬСКИЙ МОНИТОР + СЕРВЕРНЫЕ СТОЙКИ + КАПСУЛА ПО ПРОВОДАМ =====
   const initCluster = powerGrid.getComputeClusterFor(st, structures, world, time);
+  const capsules = initCluster.capsules || [];
+  const hasUnpaid = Object.keys(research.getRemainingCost(bpId)).length > 0;
+  if (!freeRes && hasUnpaid && !capsules.length) {
+    ui.addLog('Подключите кабелем Исследовательскую капсулу к сети Монитора/Сервера!', 'danger');
+    return;
+  }
   const minHz = node.minHz || 1;
-  if (!st.powered || initCluster.effectiveHz <= 0) { ui.addLog('Нет питания EU или не установлены процессоры!', 'danger'); return; }
-  if (initCluster.effectiveHz < minHz) { ui.addLog(`Недостаточная скорость данных кластера: ${formatHz(initCluster.effectiveHz)} (нужно ≥ ${formatHz(minHz)})!`, 'warn'); return; }
+  if (!st.powered || initCluster.effectiveHz <= 0) {
+    ui.addLog('Нет питания EU или к Монитору не подключена Серверная стойка с процессорами!', 'danger');
+    return;
+  }
+  if (initCluster.effectiveHz < minHz) {
+    ui.addLog(`Недостаточная скорость кластера: ${formatHz(initCluster.effectiveHz)} (нужно ≥ ${formatHz(minHz)})!`, 'warn');
+    return;
+  }
 
-  const remSec = research.getRemainingSeconds(bpId, initCluster.effectiveHz);
-  let minsDone = 0;
+  const remSec = Math.max(10, research.getRemainingSeconds(bpId, initCluster.effectiveHz));
+  const chosenSec = durationMin ? Math.max(10, Math.min(remSec, Math.round(durationMin * 60))) : remSec;
+  let lastElapsedSec = 0;
 
-  const runMinuteTick = (stepMinutes = 1) => {
-    const capsNow = structures.getBaseResearchCapsules(st);
+  const advanceDeltaSec = (deltaSec) => {
+    if (deltaSec <= 0.001 || research.isUnlocked(bpId)) return true;
     const clNow = powerGrid.getComputeClusterFor(st, structures, world, time);
-    if (!st.powered || clNow.effectiveHz <= 0) { time.cancelTask('пропало питание EU или перегрев кластера!'); return false; }
+    if (!st.powered || clNow.effectiveHz <= 0) { time.cancelTask('пропало питание EU или перегрев серверов!'); return false; }
     if (clNow.effectiveHz < minHz) { time.cancelTask(`скорость данных упала ниже ${formatHz(minHz)} (троттлинг/питание)!`); return false; }
-    const res = research.advanceComputerResearchStep(bpId, clNow.effectiveHz * stepMinutes, capsNow);
+    const wantB = clNow.effectiveHz * (deltaSec / 60);
+    const res = research.advanceComputerResearchStep(bpId, wantB, clNow.capsules || []);
     if (res.finished) {
       time.cancelTask();
       ui.addLog(`Изучена технология: «${node.name}» (${formatBytes(totalB)})!`);
@@ -1847,7 +1322,7 @@ function startResearch(stId, bpId) {
       return false;
     }
     if (res.paused) {
-      const mName = res.missingId === '__no_capsule__' ? 'Исслед. капсула' : (CATALOG[res.missingId]?.name || res.missingId || 'ресурс');
+      const mName = res.missingId === '__no_capsule__' ? 'Исследовательская капсула' : (CATALOG[res.missingId]?.name || res.missingId || 'ресурс');
       time.cancelTask(`автопауза — в капсуле закончился «${mName}»! Прогресс сохранён.`);
       return false;
     }
@@ -1855,28 +1330,33 @@ function startResearch(stId, bpId) {
   };
 
   time.startTask({
-    title: `ПК (${formatHz(initCluster.effectiveHz)}): ${node.name}`,
+    title: `Монитор (${formatHz(initCluster.effectiveHz)}): ${node.name}`,
     kind: 'research',
-    gameSeconds: remSec,
+    gameSeconds: chosenSec,
     onProgress: (pct) => {
       if (currentLightLevel < CONFIG.DARKNESS_THRESHOLD) { time.cancelTask('стало слишком темно (<25% света)!'); return; }
-      const targetMin = Math.floor((pct * remSec) / 60);
-      while (minsDone < targetMin) {
-        minsDone++;
-        if (!runMinuteTick(1)) return;
+      const curSec = pct * chosenSec;
+      const dSec = curSec - lastElapsedSec;
+      if (dSec >= 15) {
+        lastElapsedSec = curSec;
+        advanceDeltaSec(dSec);
       }
     },
     onComplete: () => {
+      const tailSec = Math.max(0, chosenSec - lastElapsedSec);
       if (!research.isUnlocked(bpId)) {
-        const remB = research.getRemainingBytes(bpId);
-        const clNow = powerGrid.getComputeClusterFor(st, structures, world, time);
-        if (remB > 0.001 && clNow.effectiveHz > 0) runMinuteTick(Math.max(0.1, remB / clNow.effectiveHz));
+        advanceDeltaSec(tailSec > 0 ? tailSec + 1 : 1);
+      }
+      if (!research.isUnlocked(bpId)) {
+        const pNow = research.getProgress(bpId);
+        ui.addLog(`Монитор: сессия завершена — «${node.name}» (${formatBytes(pNow.doneBytes)} / ${formatBytes(totalB)}, ${research.getProgressPct(bpId)}%).`);
       }
       structureUI.refreshIfOpen(getStructCtx());
+      ui.renderInventoryModal(player, research, currentLightLevel);
     },
     onInterrupt: (r) => {
       const pNow = research.getProgress(bpId);
-      ui.addLog(`ПК: «${node.name}» на паузе (${formatBytes(pNow.doneBytes)} / ${formatBytes(totalB)}): ${r}`, 'warn');
+      ui.addLog(`Монитор: «${node.name}» на паузе (${formatBytes(pNow.doneBytes)} / ${formatBytes(totalB)}): ${r}`, 'warn');
       structureUI.refreshIfOpen(getStructCtx());
     },
   });
@@ -1886,7 +1366,7 @@ function startCrafting(recipeId, count = 1, workbenchMode = false, includeProces
   if (count < 1) return;
   const rec = REGISTRY.get('recipes', recipeId) || REGISTRY.list('recipes').find(r => r.output === recipeId);
   if (!rec) { ui.addLog(`Рецепт не найден (${recipeId}).`, 'danger'); return; }
-  if (creativeState.enabled && creativeState.instantCraft) {
+  if (creative.state.enabled && creative.state.instantCraft) {
     const out = CATALOG[rec.output];
     gameStats.craftedCount += count;
     let autoEq = false;
@@ -2034,6 +1514,19 @@ function interactWithNode(node, isRightClick) {
     return;
   }
 
+  if (node.kind === 'grass' && !isRightClick) {
+    time.startTask({
+      title: 'Сбор травы', kind: 'gather', gameSeconds: (node.baseMinutes || 5) * 60,
+      onComplete: () => {
+        if (!world.findNodeById(node.id)) return;
+        grantYields(node.yields, node.x, node.y, false, node.radLevel ? { radLevel: node.radLevel } : null);
+        world.removeNode(node.id);
+      },
+      onInterrupt: (r) => ui.addLog(`Сбор травы прерван: ${r}`, 'warn'),
+    });
+    return;
+  }
+
   if (node.isTimedGather && !isRightClick) structureUI.openGatherModal(node, getStructCtx());
 }
 
@@ -2071,117 +1564,11 @@ function pickupLootDrop(drop) {
   if (ui.isModalOpen) ui.renderInventoryModal(player, research, currentLightLevel);
 }
 
-const BULLET_ORDER = ['ammo_std', 'ammo_ap', 'ammo_hp'];
-function fireRangedFromBelt(worldTarget) {
-  if (player.attackCooldown > 0 || player.isHidingInTent || vehicles.isMounted()) return;
-  const cfg = player.getRangedAimConfig(); if (!cfg) return;
-  if (cfg.kind === 'stone') {
-    const info = player.getActiveBeltSlotInfo(); if (info.item.amount + 0.0001 < 0.1) { ui.addLog('Меньше 0.1 кг камня!', 'warn'); return; }
-    inventory.removeFromSlot(info.slotId, 0.1); player.attackCooldown = 0.5; entities.throwStone(player, worldTarget.x, worldTarget.y); return;
-  }
-  const def = cfg.info.def, itemObj = cfg.info.item;
-  let dmgMult = 1.0, armorPen = 0, damageType = def.damageType || 'physical';
-  if (def.usesBulletAmmo) {
-    const pref = itemObj.ammoPref || 'ammo_std', bId = [pref, ...BULLET_ORDER.filter(i => i !== pref)].find(i => inventory.getTotalAmount(i, true) >= 1);
-    if (!bId) { rightMouseDown = false; ui.addLog('Закончились патроны!', 'warn'); return; }
-    inventory.consumeAmount(bId, 1, true); dmgMult = CATALOG[bId].dmgMult ?? 1.0; armorPen = CATALOG[bId].armorPen ?? 0;
-  } else {
-    const aId = def.ammoId || 'arrow', aCost = def.ammoCost ?? 1;
-    if (inventory.getTotalAmount(aId, true) + 0.0001 < aCost) { rightMouseDown = false; ui.addLog(`Не хватает: ${CATALOG[aId]?.name}!`, 'warn'); return; }
-    if (def.secondaryAmmoId && inventory.getTotalAmount(def.secondaryAmmoId, true) + 0.0001 < (def.secondaryAmmoCost || 0.03)) { rightMouseDown = false; ui.addLog(`Не хватает: ${CATALOG[def.secondaryAmmoId]?.name}!`, 'warn'); return; }
-    inventory.consumeAmount(aId, aCost, true);
-    if (def.secondaryAmmoId) inventory.consumeAmount(def.secondaryAmmoId, def.secondaryAmmoCost || 0.03, true);
-  }
-  if (inventory.damageSlotTool(cfg.info.slotId, 1)) ui.addLog(`${def.name} сломался!`, 'danger');
-  player.attackCooldown = Number(((def.cooldownSec ?? (def.id === 'hand_cannon' ? 1.05 : 0.6)) * Math.max(0.45, 1 - (itemObj.rofMod || 0) * 0.15)).toFixed(2));
 
-  const dist = Math.hypot(worldTarget.x - player.x, worldTarget.y - player.y), clD = Math.min(dist, cfg.maxM);
-  const dx = dist > 0.01 ? (worldTarget.x - player.x) / dist : 1, dy = dist > 0.01 ? (worldTarget.y - player.y) / dist : 0;
-  const speed = def.speed || (def.id === 'hand_cannon' ? 28 : 20);
-  const spread = ((def.spreadBase ?? cfg.spreadBase) + clD * (def.spreadPerM ?? cfg.spreadPerM)) * Math.max(0.30, 1 - (itemObj.accMod || 0) * 0.22) * player.getImplantBonuses().spreadMult;
-  player.lungeX = -dx * 0.09; player.lungeY = -dy * 0.09; player.lungeTimer = 0.14;
-  renderer.spawnMuzzleFlash(player.x, player.y, Math.atan2(dy, dx), def.puddleKind === 'cryo' ? '#7dd3fc' : def.puddleKind === 'acid' ? '#a3e635' : def.puddleKind === 'toxic' ? '#c084fc' : '#fde047');
-
-  for (let k = 0; k < (def.pellets || 1); k++) {
-    const ang = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * spread;
-    const fx = player.x + dx * clD + Math.cos(ang) * r, fy = player.y + dy * clD + Math.sin(ang) * r, td = Math.hypot(fx - player.x, fy - player.y) || 1;
-    entities.projectiles.push({
-      id: `pr_${Date.now()}_${k}_${Math.random()}`, x: player.x, y: player.y,
-      vx: ((fx - player.x) / td) * speed, vy: ((fy - player.y) / td) * speed, life: td / speed,
-      damage: Number((def.damage * dmgMult).toFixed(1)), damageType, armorPen,
-      puddleKind: def.puddleKind || null, projClass: def.puddleKind ? `proj-${def.puddleKind}` : (def.usesBulletAmmo ? 'proj-bullet' : ''),
-    });
-  }
-}
-
-function getCurrentMeleeRange() {
-  const w = player.getActiveWeapon();
-  return (w && !w.def.isRanged) ? w.def.range : CONFIG.PLAYER.FIST_RANGE_M;
-}
-
-function getCurrentMeleeHalfArc() {
-  const w = player.getActiveWeapon();
-  if (!w || w.def.isRanged) return CONFIG.COMBAT?.MELEE_HALF_ARC_RAD ?? (15 * Math.PI) / 180;
-  if (w.def.meleeArcDeg) return (w.def.meleeArcDeg * Math.PI) / 360;
-  return CONFIG.COMBAT?.DEFAULT_MELEE_HALF_ARC_RAD ?? (22.5 * Math.PI) / 180;
-}
-
-function attackMelee(explicitTarget = null, explicitKind = null) {
-  if (player.attackCooldown > 0 || player.isHidingInTent || vehicles.isMounted()) return false;
-  const w = player.getActiveWeapon(), melee = Boolean(w && !w.def.isRanged);
-  const range = melee ? w.def.range : CONFIG.PLAYER.FIST_RANGE_M;
-  const dmg = melee ? w.def.damage : CONFIG.PLAYER.FIST_DAMAGE;
-  const halfArc = getCurrentMeleeHalfArc();
-  player.lungeX = Math.cos(player.facingRad) * 0.21;
-  player.lungeY = Math.sin(player.facingRad) * 0.21;
-  player.lungeTimer = 0.20;
-
-  let target = null;
-  let hitKind = null;
-
-  if (explicitTarget && explicitKind) {
-    const hitPad = explicitKind === 'hive' ? (explicitTarget.radius || 0.9) : 0;
-    const effDist = Math.max(0, Math.hypot(explicitTarget.x - player.x, explicitTarget.y - player.y) - hitPad);
-    if (effDist <= range) {
-      target = explicitTarget;
-      hitKind = explicitKind;
-    }
-  }
-
-  // Направленный ближний бой по сектору ±45° от направления взгляда игрока
-  if (!target) {
-    const found = entities.findMeleeTargetInSector(player, range, halfArc);
-    if (found) {
-      target = found.entity;
-      hitKind = found.kind;
-    }
-  }
-
-  if (!target) {
-    renderer.spawnMeleeArc(player.x, player.y, player.facingRad, range, false, halfArc);
-    player.attackCooldown = 0.32;
-    if (explicitTarget) renderer.spawnFloatText(explicitTarget.x, explicitTarget.y - 0.5, 'Далеко!', '#ffd166');
-    return false;
-  }
-
-  renderer.spawnMeleeArc(player.x, player.y, player.facingRad, range, true, halfArc);
-  player.attackCooldown = 0.45;
-  player.inCombatTimer = 8;
-  if (melee && inventory.damageSlotTool(w.slotId, 1)) ui.addLog(`${w.def.name} сломался!`, 'danger');
-
-  if (hitKind === 'animal') {
-    entities.damageAnimal(target, dmg, renderer.spawnFloatText.bind(renderer), ui.addLog.bind(ui), handleMonsterKillLoot, inventory.findBestToolFor('butcher') ? 1.25 : 1.0, true);
-  } else if (hitKind === 'hive') {
-    entities.damageHive(target, dmg, renderer.spawnFloatText.bind(renderer), ui.addLog.bind(ui), handleMonsterKillLoot);
-  } else {
-    entities.damageMonster(target, dmg, renderer.spawnFloatText.bind(renderer), ui.addLog.bind(ui), handleMonsterKillLoot, time.totalGameHours, 'physical', 0, true);
-  }
-  return true;
-}
 
 const isAnyModalOpen = () => {
   const vic = document.getElementById('modal-victory');
-  return menuUI.isOpen || ui.isModalOpen || ui.isCraftModalOpen || ui.isItemModalOpen || ui.isMapOpen || ui.isDebuffAlertOpen || (typeof ui.isDebuffInfoOpen === 'boolean' && ui.isDebuffInfoOpen) || structureUI.isAnyOpen || (typeof creativeUI !== 'undefined' && creativeUI.isOpen) || Boolean(vic && !vic.classList.contains('hidden'));
+  return session.menuUI.isOpen || ui.isModalOpen || ui.isCraftModalOpen || ui.isItemModalOpen || ui.isMapOpen || ui.isDebuffAlertOpen || (typeof ui.isDebuffInfoOpen === 'boolean' && ui.isDebuffInfoOpen) || structureUI.isAnyOpen || creative.ui.isOpen || Boolean(vic && !vic.classList.contains('hidden'));
 };
 
 window.addEventListener('keydown', (e) => {
@@ -2201,17 +1588,17 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (menuUI.isOpen) {
+  if (session.menuUI.isOpen) {
     if (isEsc && e.target?.id !== 'mm-new-name-input') {
-      if (menuUI.isDialogOpen) menuUI.closeDialog();
-      else if (gameSessionActive) menuUI.close();
+      if (session.menuUI.isDialogOpen) session.menuUI.closeDialog();
+      else if (gameSessionActive) session.menuUI.close();
     }
     return;
   }
   if (!gameSessionActive) return;
 
   if (ui.isDebuffAlertOpen) {
-    if (e.code === 'Escape') handleDebuffAlertPause();
+    if (e.code === 'Escape') debuffs.handlePause();
     return;
   }
 
@@ -2230,8 +1617,13 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyB') { if (player.isHidingInTent) { ui.addLog('Выйдите из укрытия (WASD).', 'warn'); return; } clearActionModes(); ui.toggleInventory(false); ui.toggleMap(false); structureUI.toggleBuildMenu(); }
   if (e.code === 'KeyM') { clearActionModes(); structureUI.closeActionModal(); structureUI.closeStructure(); structureUI.toggleBuildMenu(false); ui.toggleMap(); }
   if (e.code === 'KeyZ' && !isAnyModalOpen()) openGroundOrShelterSleep();
-  if (e.code === 'KeyX' && !isAnyModalOpen()) toggleAreaSelectMode();
-  if (e.code === 'F9') { e.preventDefault(); clearActionModes(); creativeUI.toggle(); return; }
+  if (e.code === 'KeyX' && !isAnyModalOpen()) area.toggleSelectMode();
+  if (e.code === 'KeyO' && !isAnyModalOpen() && !time.activeTask) {
+    const rootD = structures.getDomeContaining(player.x, player.y) || structures.findBaseRootNear(player.x, player.y, 20);
+    if (rootD) structureUI.openBaseOverview(rootD, getStructCtx());
+    else ui.addLog('Подойдите к куполу или базе для просмотра сметы.', 'warn');
+  }
+  if (e.code === 'F9') { e.preventDefault(); clearActionModes(); creative.ui.toggle(); return; }
   if (e.code === 'KeyT') {
     if (structureUI.isResearchPreviewOpen) structureUI.closeStructure();
     else if (!isAnyModalOpen() && !time.activeTask) { clearActionModes(); structureUI.openResearchTreePreview(getStructCtx()); }
@@ -2251,13 +1643,13 @@ window.addEventListener('keydown', (e) => {
     else if (ui.isCraftModalOpen) ui.closeCraftModal();
     else if (ui.isItemModalOpen) ui.closeItemModal();
     else if (ui.isDebuffInfoOpen) ui.closeDebuffInfo();
-    else if (creativeUI.isOpen) creativeUI.toggle(false);
+    else if (creative.ui.isOpen) creative.ui.toggle(false);
     else if (ui.isMapOpen) ui.toggleMap(false);
     else if (structureUI.isAnyOpen) { structureUI.closeStructure(); structureUI.toggleBuildMenu(false); }
     else if (ui.isModalOpen) ui.toggleInventory(false);
     else if (pinnedMobRef) { pinnedMobRef = null; ui.hideInspectTooltip(); }
     else if (vicEl && !vicEl.classList.contains('hidden')) vicEl.classList.add('hidden');
-    else openMainMenu();
+    else session.openMainMenu();
   }
   if (e.code.startsWith('Digit')) { const n = parseInt(e.code.replace('Digit', ''), 10); if (n >= 1 && n <= inventory.getBeltSlotCount()) player.activeHotbarIndex = player.activeHotbarIndex === (n - 1) ? -1 : (n - 1); }
   if (e.code === 'KeyG' && !isAnyModalOpen()) { const e2 = inventory.extractSackContents(); if (e2) { world.addLootDrop({ x: player.x, y: player.y, kind: 'sack', entries: e2, createdHour: time.totalGameHours }); ui.addLog('Рюкзак сброшен!', 'warn'); } }
@@ -2352,6 +1744,7 @@ function resolveInspectTarget(ref) {
   else if (type === 'structure') { const st = structures.findById(id); if (st) data = { ...st, progress: structures.getBuildProgress(st) }; }
   else if (type === 'socket') { const f = structures.findSocketById(id); if (f) data = { ...f.socket, domeName: f.dome.name, cableCount: powerGrid.cables.filter(c => c.fromId === id || c.toId === id).length }; }
   else if (type === 'dome_module') { const f = structures.findWallModuleById(id); if (f) data = { ...f.module, domeName: f.dome.name, domePowered: Boolean(f.dome.powered) }; }
+  else if (type === 'dome_door') { const [did, dIdx] = String(id).split(':'); const dm = structures.findById(did); const dr = dm && syncDomeDoors(dm)[Number(dIdx)]; if (dm && dr) data = { ...dr, idx: Number(dIdx), domeName: dm.name }; }
   else if (type === 'cable') data = powerGrid.findCableById(id);
   else if (type === 'logistics') data = logistics.findById(id);
   else if (type === 'tunnel') data = structures.findTunnelById(id);
@@ -2364,7 +1757,7 @@ function resolveInspectTarget(ref) {
 
 viewport.addEventListener('mousemove', (e) => {
   mouseScreen = { x: e.clientX, y: e.clientY };
-  if (!gameSessionActive || menuUI.isOpen || debuffPauseActive) { hoveredRef = null; hoveredTarget = null; ui.showInspectTooltip(0, 0, null); return; }
+  if (!gameSessionActive || session.menuUI.isOpen || debuffs.isPaused) { hoveredRef = null; hoveredTarget = null; ui.showInspectTooltip(0, 0, null); return; }
 
   const wp = renderer.screenToWorld(e.clientX, e.clientY, player);
   player.facingRad = Math.atan2(wp.y - player.y, wp.x - player.x);
@@ -2435,6 +1828,7 @@ viewport.addEventListener('mousemove', (e) => {
 });
 
 window.addEventListener('mouseup', (e) => {
+  if (e.button === 0) leftMouseDown = false;
   if (e.button === 2) rightMouseDown = false;
   if (!areaSelectMode.dragging || e.button !== 0) return;
   areaSelectMode.dragging = false;
@@ -2458,11 +1852,11 @@ window.addEventListener('mouseup', (e) => {
   });
 
   structureUI.openAreaActionsModal(analysis, {
-    onGather: (keys) => startAreaGather(keys, analysis),
-    onPlant: (sp) => startAreaPlant(analysis.rect, sp),
-    onFertilize: () => startAreaFertilize(analysis.fertilizablePlants),
-    onHarvest: () => startAreaHarvest(analysis.harvestablePlants),
-    onCut: () => startAreaCut(analysis.cuttablePlants),
+    onGather: (keys) => area.startGather(keys, analysis),
+    onPlant: (sp) => area.startPlant(analysis.rect, sp),
+    onFertilize: () => area.startFertilize(analysis.fertilizablePlants),
+    onHarvest: () => area.startHarvest(analysis.harvestablePlants),
+    onCut: () => area.startCut(analysis.cuttablePlants),
     onClose: () => {
       areaSelectMode = { active: false, dragging: false, rect: null };
       ui.hud.setAreaSelectActive(false);
@@ -2507,13 +1901,22 @@ viewport.addEventListener('mousedown', (e) => {
     return;
   }
 
+  /* CREATIVE_INSTANT_WIRING_V1 */
   if (cableMode.active) {
     if (isRight) { cableMode = { active: false, fromId: null }; return; }
     const el = e.target.closest('[data-entity-type="structure"], [data-entity-type="socket"]');
     const ep = el && powerGrid.resolveEndpoint(el.dataset.entityId, structures);
-    if (!ep) { ui.addLog('Кликните по энергоструктуре, терминалу или розетке!', 'warn'); return; }
+    if (!ep) { ui.addLog('Кликните по энергоструктуре, монитору, серверу, капсуле или розетке!', 'warn'); return; }
     if (!cableMode.fromId) { cableMode.fromId = ep.id; ui.addLog(`Точка А: «${ep.name}». Кликните по точке Б.`); }
-    else { const r = powerGrid.placeCableProjection(cableMode.fromId, ep.id, structures); if (!r.ok) { ui.addLog(r.error, 'warn'); return; } cableMode = { active: false, fromId: null }; structureUI.openCable(r.cable, getStructCtx()); }
+    else {
+      const r = powerGrid.placeCableProjection(cableMode.fromId, ep.id, structures);
+      if (!r.ok) { ui.addLog(r.error, 'warn'); return; }
+      cableMode = { active: false, fromId: null };
+      if (creative.state.enabled && creative.state.instantBuild) {
+        r.cable.deliveredM = r.cable.lengthM; r.cable.built = true;
+        ui.addLog(`[Творч.] Кабель проложен бесплатно (${r.cable.lengthM} м)!`);
+      } else structureUI.openCable(r.cable, getStructCtx());
+    }
     return;
   }
 
@@ -2522,7 +1925,16 @@ viewport.addEventListener('mousedown', (e) => {
     const el = e.target.closest('[data-entity-type="structure"]'), st = el && structures.findById(el.dataset.entityId);
     if (!st?.built) { ui.addLog('Кликните ЛКМ по построенной структуре!', 'warn'); return; }
     if (!logisticsMode.fromId) { logisticsMode.fromId = st.id; ui.addLog(`Источник: «${st.name}». Кликните по приёмнику.`); }
-    else { const r = logistics.placeProjection(logisticsMode.kind, structures.findById(logisticsMode.fromId), st); if (!r.ok) { ui.addLog(r.error, 'warn'); return; } logisticsMode = { active: false, kind: null, fromId: null }; structureUI.openLogisticsLine(r.line, getStructCtx()); }
+    else {
+      const r = logistics.placeProjection(logisticsMode.kind, structures.findById(logisticsMode.fromId), st);
+      if (!r.ok) { ui.addLog(r.error, 'warn'); return; }
+      logisticsMode = { active: false, kind: null, fromId: null };
+      if (creative.state.enabled && creative.state.instantBuild) {
+        r.line.deliveredIronKg = r.line.needIronKg; r.line.built = true;
+        ui.addLog(`[Творч.] ${r.line.kind === 'conveyor' ? 'Конвейер' : 'Труба'} построен бесплатно!`);
+        if (r.line.kind === 'conveyor') structureUI.openLogisticsLine(r.line, getStructCtx());
+      } else structureUI.openLogisticsLine(r.line, getStructCtx());
+    }
     return;
   }
 
@@ -2530,7 +1942,15 @@ viewport.addEventListener('mousedown', (e) => {
     if (isRight) { tunnelMode = { active: false, fromDomeId: null }; return; }
     const el = e.target.closest('[data-entity-type="structure"]'), r = structures.placeTunnelProjection(structures.findById(tunnelMode.fromDomeId), el && structures.findById(el.dataset.entityId));
     if (!r.ok) { ui.addLog(r.error, 'warn'); return; }
-    tunnelMode = { active: false, fromDomeId: null }; structureUI.openTunnel(r.tunnel, getStructCtx());
+    tunnelMode = { active: false, fromDomeId: null };
+    if (creative.state.enabled && creative.state.instantBuild) {
+      r.tunnel.built = true;
+      const dA = structures.findById(r.tunnel.fromDomeId), dB = structures.findById(r.tunnel.toDomeId);
+      const ad = (a, b) => { let d = Math.abs(a - b) % (Math.PI * 2); return d > Math.PI ? Math.PI * 2 - d : d; };
+      if (dA && !dA.entrances.some(a => ad(a, r.tunnel.angA) < 0.35)) dA.entrances.push(r.tunnel.angA);
+      if (dB && !dB.entrances.some(a => ad(a, r.tunnel.angB) < 0.35)) dB.entrances.push(r.tunnel.angB);
+      ui.addLog('[Творч.] Герметичный тоннель построен бесплатно!');
+    } else structureUI.openTunnel(r.tunnel, getStructCtx());
     return;
   }
 
@@ -2562,8 +1982,8 @@ viewport.addEventListener('mousedown', (e) => {
     }
     const pl = structures.placeProjection(placingKind, wp.x, wp.y, world, placingOptions);
     if (pl) {
-      if (creativeState.enabled && creativeState.instantBuild) {
-        finishStructInstant(pl);
+      if (creative.state.enabled && creative.state.instantBuild) {
+        creative.finishStructInstant(pl);
         ui.addLog(`[Творч.] Построено мгновенно: ${STRUCTURE_DEFS[placingKind].name}!`);
       } else ui.addLog(`Проекция «${STRUCTURE_DEFS[placingKind].name}» поставлена.`);
       placingKind = null;
@@ -2571,11 +1991,29 @@ viewport.addEventListener('mousedown', (e) => {
     return;
   }
 
+  /* CLIFF_BLAST_ACTION_V1 */
   if (isRight) {
+    const activeBelt = player.getActiveBeltSlotInfo();
+    if (activeBelt?.def?.isCliffExplosive) {
+      if (Math.hypot(wp.x - player.x, wp.y - player.y) > 4.6) {
+        renderer.spawnFloatText(wp.x, wp.y - 0.5, 'Подойдите ближе (≤ 4.5 м)', '#ffd166');
+        return;
+      }
+      const res = world.blastCliffAt(wp.x, wp.y, 4.6);
+      if (!res.ok) { ui.addLog(res.error, 'warn'); return; }
+      inventory.removeFromSlot(activeBelt.slotId, 1);
+      const rockKg = Number((3.5 + Math.random() * 2.5).toFixed(1));
+      world.addLootDrop({ x: wp.x, y: wp.y, kind: 'loose', entries: [{ id: 'stone', amount: rockKg }], createdHour: time.totalGameHours });
+      renderer.invalidateTerrainCache?.();
+      renderer.spawnMuzzleFlash(wp.x, wp.y, player.facingRad, '#f97316');
+      renderer.spawnFloatText(wp.x, wp.y - 0.8, `Скала взорвана! (+${rockKg} кг камня)`, '#fde047');
+      ui.addLog(`Буровой заряд открыл проход в скале (+${rockKg} кг камня).`);
+      return;
+    }
     const rCfg = player.getRangedAimConfig();
     if (rCfg) {
-      if (rCfg.kind === 'ranged' && rCfg.info?.def?.isAuto) rightMouseDown = true;
-      fireRangedFromBelt(wp);
+      rightMouseDown = true;
+      combat.fireRangedFromBelt(wp);
       return;
     }
   }
@@ -2584,6 +2022,7 @@ viewport.addEventListener('mousedown', (e) => {
   if (el) {
     const type = el.dataset.entityType, id = el.dataset.entityId;
     if (type === 'socket' && !isRight) { const f = structures.findSocketById(id); if (f) { clearActionModes(); cableMode = { active: true, fromId: f.socket.id }; } return; }
+    if (type === 'dome_door' && !isRight) { const [did, dIdx] = String(id).split(':'); const dm = structures.findById(did); if (dm) { const dr = syncDomeDoors(dm)[Number(dIdx)]; const dp = dr && getDomeDoorWorldPos(dm, dr.angle, dr.airlockBuilt ? 0.78 : 0); if (dp && Math.hypot(dp.x - player.x, dp.y - player.y) > 3.6) renderer.spawnFloatText(dp.x, dp.y - 0.5, 'Подойдите ближе', '#ffd166'); else structureUI.openDomeDoor(dm, Number(dIdx), getStructCtx()); } return; }
     if (type === 'dome_module' && !isRight) { const f = structures.findWallModuleById(id); if (f) { const mp = getWallModuleWorldPos(f.dome, f.module); if (Math.hypot(mp.x - player.x, mp.y - player.y) > 3.2) renderer.spawnFloatText(mp.x, mp.y - 0.5, 'Подойдите ближе', '#ffd166'); else structureUI.openDomeModule(f.dome, f.module, getStructCtx()); } return; }
     if (type === 'cable' && !isRight) { const c = powerGrid.findCableById(id); if (c) structureUI.openCable(c, getStructCtx()); return; }
     if (type === 'logistics' && !isRight) { const l = logistics.findById(id); if (l) structureUI.openLogisticsLine(l, getStructCtx()); return; }
@@ -2591,9 +2030,10 @@ viewport.addEventListener('mousedown', (e) => {
     if ((type === 'monster' || type === 'animal' || type === 'hive') && !isRight) {
       const targetEnt = type === 'monster' ? entities.monsters.find(x => x.id === id) : type === 'animal' ? entities.animals.find(x => x.id === id) : entities.findHiveById(id);
       if (!targetEnt) return;
+      leftMouseDown = true;
       if (!getEntityVisibilityAt(targetEnt.x, targetEnt.y).clickable) {
-        if (Math.hypot(targetEnt.x - player.x, targetEnt.y - player.y) <= getCurrentMeleeRange() + (type === 'hive' ? (targetEnt.radius || 0.9) : 0)) {
-          attackMelee(targetEnt, type);
+        if (Math.hypot(targetEnt.x - player.x, targetEnt.y - player.y) <= combat.getCurrentMeleeRange() + (type === 'hive' ? (targetEnt.radius || 0.9) : 0)) {
+          combat.attackMelee(targetEnt, type);
         }
         return;
       }
@@ -2605,8 +2045,8 @@ viewport.addEventListener('mousedown', (e) => {
       if (liveMob) {
         ui.showInspectTooltip(pinAnchorX, pinAnchorY, liveMob);
         const pad = type === 'hive' ? (liveMob.data.radius || 0.9) : 0;
-        if (Math.max(0, Math.hypot(liveMob.data.x - player.x, liveMob.data.y - player.y) - pad) <= getCurrentMeleeRange()) {
-          attackMelee(liveMob.data, type);
+        if (Math.max(0, Math.hypot(liveMob.data.x - player.x, liveMob.data.y - player.y) - pad) <= combat.getCurrentMeleeRange()) {
+          combat.attackMelee(liveMob.data, type);
         }
       }
       return;
@@ -2617,7 +2057,7 @@ viewport.addEventListener('mousedown', (e) => {
       const st = structures.findById(id);
       if (st) {
         if (Math.hypot(st.x - player.x, st.y - player.y) > st.radius + 2.4) {
-          if (entities.findMeleeTargetInSector(player, getCurrentMeleeRange())) { attackMelee(); return; }
+          if (entities.findMeleeTargetInSector(player, combat.getCurrentMeleeRange())) { leftMouseDown = true; combat.attackMelee(); return; }
           renderer.spawnFloatText(st.x, st.y - 0.8, 'Подойдите ближе', '#ffd166');
         } else structureUI.openStructure(st, getStructCtx());
       }
@@ -2626,8 +2066,8 @@ viewport.addEventListener('mousedown', (e) => {
     if (type === 'corpse' && !isRight) {
       const c = entities.findCorpseById(id);
       if (c) {
-        if (Math.hypot(c.x - player.x, c.y - player.y) > CONFIG.PLAYER.GATHER_RANGE_M && entities.findMeleeTargetInSector(player, getCurrentMeleeRange())) {
-          attackMelee(); return;
+        if (Math.hypot(c.x - player.x, c.y - player.y) > CONFIG.PLAYER.GATHER_RANGE_M && entities.findMeleeTargetInSector(player, combat.getCurrentMeleeRange())) {
+          leftMouseDown = true; combat.attackMelee(); return;
         }
         extractSlimeFromCorpse(c);
       }
@@ -2636,8 +2076,8 @@ viewport.addEventListener('mousedown', (e) => {
     if (type === 'loot' && !isRight) {
       const d = world.lootDrops.find(x => x.id === id);
       if (d) {
-        if (Math.hypot(d.x - player.x, d.y - player.y) > CONFIG.PLAYER.GATHER_RANGE_M && entities.findMeleeTargetInSector(player, getCurrentMeleeRange())) {
-          attackMelee(); return;
+        if (Math.hypot(d.x - player.x, d.y - player.y) > CONFIG.PLAYER.GATHER_RANGE_M && entities.findMeleeTargetInSector(player, combat.getCurrentMeleeRange())) {
+          leftMouseDown = true; combat.attackMelee(); return;
         }
         pickupLootDrop(d);
       }
@@ -2650,16 +2090,16 @@ viewport.addEventListener('mousedown', (e) => {
         const reachM = CONFIG.PLAYER.GATHER_RANGE_M;
         const clickDist = Math.hypot(wp.x - player.x, wp.y - player.y);
         if (n.kind === 'pond') {
-          if (!isRight && clickDist > reachM) { attackMelee(); return; }
-          if (!isRight && player.inCombatTimer > 0 && entities.findMeleeTargetInSector(player, getCurrentMeleeRange())) {
-            attackMelee(); return;
+          if (!isRight && clickDist > reachM) { leftMouseDown = true; combat.attackMelee(); return; }
+          if (!isRight && player.inCombatTimer > 0 && entities.findMeleeTargetInSector(player, combat.getCurrentMeleeRange())) {
+            leftMouseDown = true; combat.attackMelee(); return;
           }
           interactWithNode(n, isRight);
           return;
         }
         const inReach = Math.hypot(n.x - player.x, n.y - player.y) <= reachM;
-        if (!isRight && !inReach && entities.findMeleeTargetInSector(player, getCurrentMeleeRange())) {
-          attackMelee(); return;
+        if (!isRight && !inReach && entities.findMeleeTargetInSector(player, combat.getCurrentMeleeRange())) {
+          leftMouseDown = true; combat.attackMelee(); return;
         }
         interactWithNode(n, isRight);
       }
@@ -2669,10 +2109,11 @@ viewport.addEventListener('mousedown', (e) => {
   if (!isRight) {
     const clickDist = Math.hypot(wp.x - player.x, wp.y - player.y);
     const seaProxy = clickDist <= CONFIG.PLAYER.GATHER_RANGE_M ? world.getSeaPondProxyAt(wp.x, wp.y) : null;
-    if (seaProxy && !(player.inCombatTimer > 0 && entities.findMeleeTargetInSector(player, getCurrentMeleeRange()))) {
+    if (seaProxy && !(player.inCombatTimer > 0 && entities.findMeleeTargetInSector(player, combat.getCurrentMeleeRange()))) {
       structureUI.openPond(seaProxy, getStructCtx()); return;
     }
-    attackMelee();
+    leftMouseDown = true;
+    combat.attackMelee();
   }
 });
 
@@ -2681,7 +2122,7 @@ let lastTs = performance.now();
 function loop(ts) {
   const realDt = Math.min(0.05, (ts - lastTs) / 1000); lastTs = ts;
 
-  if (!gameSessionActive || menuUI.isOpen || debuffPauseActive) {
+  if (!gameSessionActive || session.menuUI.isOpen || debuffs.isPaused) {
     requestAnimationFrame(loop);
     return;
   }
@@ -2720,9 +2161,9 @@ function loop(ts) {
   const gameDt = time.update(realDt);
   const biomeSample = world.getBiomeSampleAt(player.x, player.y, time.hourOfDay);
   const ambientTemp = time.getAmbientTemp(biomeSample.tempOffset, biomeSample.isExtreme);
-  const skyInfo = time.getSkyInfo(), windInfo = time.getWindInfo(), humidity = time.getHumidity(biomeSample.humidity);
+  const skyInfo = time.getSkyInfo(), effWind = time.getEffectiveWind ? time.getEffectiveWind(biomeSample.minWindMs || 0) : { info: time.getWindInfo(), speedMs: time.windSpeedMs }, windInfo = effWind.info, humidity = time.getHumidity(biomeSample.humidity);
 
-  structures.updateStructures(gameDt, skyInfo, windInfo, world, time);
+  structures.updateStructures(gameDt, skyInfo, windInfo, world, time, player, realDt);
   const gridStatus = powerGrid.update(realDt, gameDt, structures, world, time, ambientTemp);
   structures.updateAutoResearchNodes(gameDt, research, powerGrid, world, time, (msg) => ui.addLog(msg));
   logistics.update(realDt, gameDt, structures);
@@ -2732,6 +2173,7 @@ function loop(ts) {
   const envFx = structures.getEnvironmentEffectsAt(player.x, player.y, ambientTemp, time.windAngleRad);
   const elec = inventory.updateElectronics(gameDt);
   for (const dName of elec.depletedNames) ui.addLog(`${dName} разрядился (0% EU)! Зарядите в АКБ/генераторе.`, 'warn');
+  for (const msg of (elec.notices || [])) ui.addLog(msg);
 
   const spoilageEnv = {
     inSealed: Boolean(envFx.inDome),
@@ -2745,30 +2187,32 @@ function loop(ts) {
 
   const skyLightLevel = time.getSkyLightLevel();
   currentLightLevel = Math.max(skyLightLevel, envFx.lightBonus, elec.flashlightLight);
-  const monsterThreat = entities.update(realDt, player, ambientTemp, renderer.spawnFloatText.bind(renderer), ui.addLog.bind(ui), handleMonsterKillLoot, time.totalGameHours, { world, structures, gameDt, skyInfo });
+  const monsterThreat = entities.update(realDt, player, ambientTemp, renderer.spawnFloatText.bind(renderer), ui.addLog.bind(ui), combat.handleMonsterKillLoot, time.totalGameHours, { world, structures, gameDt, skyInfo });
 
   const activeInput = (isAnyModalOpen() || time.activeTask) ? {} : input;
-  vehicles.update(realDt, gameDt, activeInput, player, world, structures, entities, time, renderer.spawnFloatText.bind(renderer), ui.addLog.bind(ui), handleMonsterKillLoot);
+  vehicles.update(realDt, gameDt, activeInput, player, world, structures, entities, time, renderer.spawnFloatText.bind(renderer), ui.addLog.bind(ui), combat.handleMonsterKillLoot);
   const footInput = vehicles.isMounted() ? {} : activeInput;
 
   const lavaThermal = world.getLavaThermalAt(player.x, player.y);
   const playerAmbientTemp = lavaThermal.temp !== null ? Math.max(ambientTemp, lavaThermal.temp) : ambientTemp;
 
   player.update(realDt, gameDt, footInput, {
-    ambientTemp: playerAmbientTemp, overrideTemp: envFx.overrideTemp, inDome: envFx.inDome, airPurified: envFx.airPurified,
+    ambientTemp: playerAmbientTemp, overrideTemp: envFx.overrideTemp, inDome: envFx.inDome, domeHazards: envFx.domeHazards, airPurified: envFx.airPurified,
     campfireTempBonus: envFx.tempBonus, standingOnFire: envFx.standingOnFire, inLava: lavaThermal.inLava, underCanopy: envFx.underCanopy, windReduction: envFx.windReduction,
     underBigTree: world.getTreeShelterAt(player.x, player.y).underBigTree, waterInfo: world.getWaterInfoAt(player.x, player.y),
     skyInfo, windInfo, windAngleRad: time.windAngleRad, biomeSample, humidity, structures,
     isWorking: Boolean(time.activeTask && !player.isSleepingInTent && !player.isSleepingOnGround && !player.isLongWaiting && !player.isForcedSleeping),
     monsterThreat, constrainMove: structures.constrainMovementByDomes.bind(structures), constrainWater: world.constrainMovementByWater.bind(world),
     constrainMountains: world.constrainMovementByMountains.bind(world),
+    constrainCliffs: world.constrainMovementByCliffs.bind(world),
+    constrainObjects: (ox, oy, nx, ny) => world.constrainMovementByObjects(ox, oy, nx, ny, structures, 0.24, { allowShelters: Boolean(player.isHidingInTent || player.isSleepingInTent), ignoreStructId: player.hidingTentId }),
   });
   const fogRad = (CONFIG.FOG_REVEAL_RADIUS_M || 22) + (inventory.hasSensor('optics') || inventory.hasSensor('elec_scanner') ? 8 : 0) + (vehicles.getMounted(structures)?.kind === 'drone' ? 14 : 0);
   world.revealFogAround(player.x, player.y, fogRad);
   for (const n of (player.lastEnvNotices || [])) ui.addLog(n.text, n.type || 'warn');
   if (player.justExitedTent) { player.justExitedTent = false; ui.addLog('Вы вышли из укрытия.'); }
 
-  if (ui.isModalOpen && ui.activeStation && !ui.isDragging && !ui.isItemModalOpen) {
+  if (ui.isModalOpen && ui.hasLivePanelOpen && !ui.isDragging && !ui.isItemModalOpen) {
     stationUiRefreshTimer += realDt;
     if (stationUiRefreshTimer >= 0.45) { stationUiRefreshTimer = 0; ui.renderInventoryModal(player, research, currentLightLevel); }
   } else stationUiRefreshTimer = 0;
@@ -2803,39 +2247,24 @@ function loop(ts) {
       player.radiation > 0;
     const unexpectedHpLoss = sameActiveTask && player.hp < prevHp - DEBUFF_EPS && (tookPhysicalHit || nonDebuffHpDrain || !hasDrainingDebuff);
 
-    if (monsterThreat || entities.hasActiveThreat(player, structures)) cancelActiveTaskAll('вас заметил враг!');
+    if (time.activeTask.kind === 'rocket') {
+      // В полёте ракета изолирована от наземных мобов, урона и огня на площадке
+    } else if (monsterThreat || entities.hasActiveThreat(player, structures)) cancelActiveTaskAll('вас заметил враг!');
     else if (player.burningTimer > 0) cancelActiveTaskAll('вы в огне!');
     else if (unexpectedHpLoss) cancelActiveTaskAll('получен урон!');
     else if (sameActiveTask && prevHpPct >= 10 && curHpPct < 10) cancelActiveTaskAll('здоровье упало ниже 10%!');
-    else if (sameActiveTask && prevHungerPct >= 10 && curHungerPct < 10) cancelActiveTaskAll('голод упало ниже 10%!');
+    else if (sameActiveTask && prevHungerPct >= 10 && curHungerPct < 10) cancelActiveTaskAll('голод упал ниже 10%!');
     else if (sameActiveTask && prevThirstPct >= 10 && curThirstPct < 10) cancelActiveTaskAll('жажда упала ниже 10%!');
     else if (sameActiveTask && !player.isForcedSleeping && prevWakePct >= 10 && curWakePct < 10) cancelActiveTaskAll('бодрость упала ниже 10%!');
     else if (player.isForcedSleeping && player.isEnvironmentUncomfortable()) cancelActiveTaskAll('дискомфортная среда!');
     else if (!pwrExempt && gridStatus.anyShortage && envFx.inDome?.gridStats?.shortage) cancelActiveTaskAll('нехватка EU в куполе!');
     else if (sameActiveTask && !player.isForcedSleeping) {
-      const seen = time.activeTask.seenDebuffs || (time.activeTask.seenDebuffs = new Set());
-      let queuedAny = false;
-      for (const d of TRACKED_DEBUFFS) {
-        const curVal = player[d.field] || 0;
-        const prevVal = prevDebuffs[d.field] || 0;
-        if (curVal > d.threshold && !seen.has(d.key) && curVal > prevVal + DEBUFF_EPS) {
-          const isHiddenRad = d.key === 'radiation' && !inventory.hasSensor('geiger');
-          if (!debuffAlertQueue.some(q => q.key === d.key) && activeDebuffAlert?.key !== d.key) {
-            debuffAlertQueue.push({
-              key: d.key,
-              displayKey: isHiddenRad ? 'unknown_health' : d.key,
-              reason: isHiddenRad ? 'резкое ухудшение самочувствия!' : d.reason,
-            });
-            queuedAny = true;
-          }
-        }
-      }
-      if (queuedAny && !debuffPauseActive) showNextDebuffAlert();
+      debuffs.checkNew(player, prevDebuffs, inventory.hasSensor('geiger'), DEBUFF_EPS);
     }
   }
 
   if (!player.alive && !deathHandled) {
-    deathHandled = true; gameStats.deathsCount += 1; vehicles.mountedId = null; clearActionModes(); clearDebuffAlertState();
+    deathHandled = true; gameStats.deathsCount += 1; vehicles.mountedId = null; clearActionModes(); debuffs.clear();
     player.isSleepingInTent = false; player.isSleepingOnGround = false; player.isLongWaiting = false; player.longWaitBaseRootId = null;
     player.isHidingInTent = false; player.hidingTentId = null; player.hidingShelterKind = null; player.isForcedSleeping = false;
     time.cancelTask(); ui.toggleInventory(false); ui.toggleMap(false); structureUI.closeActionModal(); structureUI.closeStructure(); structureUI.toggleBuildMenu(false);
@@ -2849,7 +2278,7 @@ function loop(ts) {
       x: player.x, y: player.y,
       tracked: true, isDeathMarker: true,
     });
-    structureUI.renderRespawnList(structures, (pt) => handlePlayerRespawn(pt), world, time);
+    structureUI.renderRespawnList(structures, (pt) => session.handlePlayerRespawn(pt), world, time);
     ui.showDeathModal(true, `${player.deathReason} Выпавшие инструменты и броня потеряли 15% прочности.`);
   }
 
@@ -2867,16 +2296,32 @@ function loop(ts) {
   world.cleanupExpiredLoot(player.x, player.y, half.w, half.h, time.totalGameHours);
   const mounted = vehicles.getMounted(structures);
 
+  const attackBlocked = isAnyModalOpen() || time.activeTask || placingKind || plantingSprout || cableMode.active || logisticsMode.active || tunnelMode.active || dismantleMode || areaSelectMode.active || !player.alive || player.isHidingInTent || vehicles.isMounted();
+  if (leftMouseDown) {
+    if (attackBlocked) {
+      leftMouseDown = false;
+    } else if (player.attackCooldown <= 0) {
+      const wp = renderer.screenToWorld(mouseScreen.x, mouseScreen.y, player);
+      player.facingRad = Math.atan2(wp.y - player.y, wp.x - player.x);
+      const tMob = pinnedMobRef ? resolveInspectTarget(pinnedMobRef) : null;
+      if (tMob && (tMob.type === 'monster' || tMob.type === 'animal' || tMob.type === 'hive')) {
+        const pad = tMob.type === 'hive' ? (tMob.data.radius || 0.9) : 0;
+        if (Math.max(0, Math.hypot(tMob.data.x - player.x, tMob.data.y - player.y) - pad) <= combat.getCurrentMeleeRange()) {
+          combat.attackMelee(tMob.data, tMob.type);
+        } else combat.attackMelee();
+      } else combat.attackMelee();
+    }
+  }
   if (rightMouseDown) {
-    if (isAnyModalOpen() || time.activeTask || placingKind || plantingSprout || cableMode.active || logisticsMode.active || tunnelMode.active || dismantleMode || areaSelectMode.active || !player.alive || player.isHidingInTent || vehicles.isMounted()) {
+    if (attackBlocked) {
       rightMouseDown = false;
     } else {
       const aimCfg = player.getRangedAimConfig();
-      if (aimCfg?.kind === 'ranged' && aimCfg.info?.def?.isAuto) {
+      if (aimCfg) {
         if (player.attackCooldown <= 0) {
           const wp = renderer.screenToWorld(mouseScreen.x, mouseScreen.y, player);
           player.facingRad = Math.atan2(wp.y - player.y, wp.x - player.x);
-          fireRangedFromBelt(wp);
+          combat.fireRangedFromBelt(wp);
         }
       } else rightMouseDown = false;
     }
@@ -2898,8 +2343,9 @@ function loop(ts) {
     skyInfo, windInfo, skyLightLevel, lightLevel: currentLightLevel,
     inDome: Boolean(envFx.inDome),
     inShelter: Boolean(player.isHidingInTent || player.isSleepingInTent),
-    stormActive: Boolean(time.isStormActive?.(biomeSample.isExtreme) && !envFx.protectedFromStorm),
-    hideAll: menuUI.isOpen || !gameSessionActive,
+    effWindMs: effWind.speedMs,
+    stormActive: Boolean((time.isStormActive?.(biomeSample.isExtreme) || (biomeSample.polarStorm || 0) >= 0.35 || (biomeSample.southStorm || 0) >= 0.45) && !envFx.protectedFromStorm),
+    hideAll: session.menuUI.isOpen || !gameSessionActive,
   });
 
   if (!isAnyModalOpen() && !placingKind && !plantingSprout && !areaSelectMode.active) {
@@ -2951,5 +2397,5 @@ function loop(ts) {
   requestAnimationFrame(loop);
 }
 
-syncCreativeFlags();
+creative.syncFlags();
 requestAnimationFrame(loop);

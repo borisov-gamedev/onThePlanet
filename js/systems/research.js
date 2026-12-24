@@ -47,12 +47,15 @@ export function formatHz(hz) {
 }
 
 export class ResearchManager {
-  constructor() { this.reset(); }
+  constructor() {
+    this.creativeFreeResearch = false;
+    this.reset();
+  }
 
   reset() {
     this.unlocked = new Set();
     this.computerModules = new Set();
-    this.progress = {}; // { [bpId]: { doneBytes, elapsedSec, paid, debt: {} } }
+    this.progress = {}; // { [bpId]: { doneBytes, elapsedSec, paid, consumed: {} } }
   }
 
   isUnlocked(bpId) { return !bpId || !REGISTRY.has('research', bpId) || this.unlocked.has(bpId); }
@@ -66,22 +69,47 @@ export class ResearchManager {
     return node.bytes || Math.max(60, Math.round((node.gameHours || 1) * 60));
   }
 
+  /* EXACT_CONSUMED_V2 */
   getProgress(bpId) {
     const p = this.progress?.[bpId];
-    if (!p) return { doneBytes: 0, elapsedSec: 0, paid: false, debt: {} };
-    const totalB = this.getTotalBytes(bpId);
+    const node = this.getNode(bpId);
+    const totalB = this.getTotalBytes(node || bpId);
+    if (!p) return { doneBytes: 0, elapsedSec: 0, paid: false, consumed: {} };
     let doneB = Number(p.doneBytes);
     if (!Number.isFinite(doneB)) {
-      const node = this.getNode(bpId);
       const oldTotalSec = Math.max(1, (node?.gameHours || 1) * 3600);
       doneB = ((Number(p.elapsedSec) || 0) / oldTotalSec) * totalB;
     }
+    const clampedB = Math.max(0, Math.min(totalB, doneB));
+    let consumed = p.consumed;
+    if (!consumed && node?.cost) {
+      consumed = {};
+      const frac = clampedB / Math.max(1, totalB);
+      for (const [id, fullAmt] of Object.entries(node.cost)) {
+        const isDisc = CATALOG[id]?.unit === 'шт' || CATALOG[id]?.unit === 'м';
+        consumed[id] = isDisc ? Math.min(fullAmt, Math.floor(fullAmt * frac + 1e-6)) : Number((fullAmt * frac).toFixed(5));
+      }
+    }
     return {
-      doneBytes: Math.max(0, Math.min(totalB, doneB)),
+      doneBytes: clampedB,
       elapsedSec: Math.max(0, Number(p.elapsedSec) || 0),
       paid: Boolean(p.paid),
-      debt: p.debt || {},
+      consumed: { ...(consumed || {}) },
     };
+  }
+
+  getRemainingCost(bpId) {
+    const node = this.getNode(bpId);
+    if (!node || this.unlocked.has(bpId)) return {};
+    const prog = this.getProgress(bpId);
+    const out = {};
+    for (const [id, fullAmt] of Object.entries(node.cost || {})) {
+      const isDisc = CATALOG[id]?.unit === 'шт' || CATALOG[id]?.unit === 'м';
+      const paid = prog.consumed[id] || 0;
+      const rem = isDisc ? Math.max(0, Math.round(fullAmt - paid)) : Math.max(0, Number((fullAmt - paid).toFixed(4)));
+      if (rem > (isDisc ? 0 : 0.0005)) out[id] = rem;
+    }
+    return out;
   }
 
   setProgress(bpId, elapsedSec, paid = true) {
@@ -89,10 +117,10 @@ export class ResearchManager {
     const prev = this.getProgress(bpId);
     const totalB = this.getTotalBytes(bpId);
     const doneBytes = Math.min(totalB, Math.max(prev.doneBytes, elapsedSec / 60));
-    this.progress[bpId] = { doneBytes: Number(doneBytes.toFixed(3)), elapsedSec: Math.max(0, Number(elapsedSec) || 0), paid: Boolean(paid), debt: prev.debt || {} };
+    this.progress[bpId] = { doneBytes: Number(doneBytes.toFixed(3)), elapsedSec: Math.max(0, Number(elapsedSec) || 0), paid: Boolean(paid), consumed: prev.consumed || {} };
   }
 
-  setDoneBytes(bpId, doneBytes, paid = false, debt = null) {
+  setDoneBytes(bpId, doneBytes, paid = false, consumed = null) {
     if (!bpId || this.unlocked.has(bpId)) return;
     const prev = this.getProgress(bpId);
     const totalB = this.getTotalBytes(bpId);
@@ -101,7 +129,7 @@ export class ResearchManager {
       doneBytes: Number(clamped.toFixed(3)),
       elapsedSec: Math.round(clamped * 60),
       paid: Boolean(paid),
-      debt: debt || prev.debt || {},
+      consumed: consumed ? { ...consumed } : (prev.consumed || {}),
     };
   }
 
@@ -166,68 +194,101 @@ export class ResearchManager {
    * Постепенно и пропорционально уничтожает ресурсы в Исследовательской капсуле
    * за `wantBytes` байт. При нехватке любого ресурса возвращает { paused: true, missingId } без потери прогресса.
    */
+  /* ADVANCE_STEP_V2 */
   advanceComputerResearchStep(bpId, wantBytes, capsules = []) {
     const node = this.getNode(bpId);
     if (!node || this.unlocked.has(bpId)) return { advancedBytes: 0, finished: true, paused: false, missingId: null };
-    if (!capsules.length) return { advancedBytes: 0, finished: false, paused: true, missingId: '__no_capsule__' };
 
     const totalB = this.getTotalBytes(node);
     const prog = this.getProgress(bpId);
     const remB = Math.max(0, totalB - prog.doneBytes);
     const stepB = Math.min(remB, Math.max(0, wantBytes));
-    if (stepB <= 0.0001) { this.unlock(bpId); return { advancedBytes: 0, finished: true, paused: false, missingId: null }; }
+
+    if (this.creativeFreeResearch) {
+      const nextDone = Math.min(totalB, prog.doneBytes + stepB);
+      if (nextDone >= totalB - 0.05) { this.unlock(bpId); return { advancedBytes: stepB, finished: true, paused: false, missingId: null }; }
+      this.setDoneBytes(bpId, nextDone, true, prog.consumed);
+      return { advancedBytes: stepB, finished: false, paused: false, missingId: null };
+    }
+
+    const cost = node.cost || {};
+    const consumed = { ...(prog.consumed || {}) };
+    const remCost = this.getRemainingCost(bpId);
+    const hasUnpaid = Object.keys(remCost).length > 0;
+
+    if (!capsules.length && hasUnpaid) {
+      return { advancedBytes: 0, finished: false, paused: true, missingId: '__no_capsule__' };
+    }
+
+    if (remB <= 0.05 && !hasUnpaid) {
+      this.unlock(bpId);
+      return { advancedBytes: remB, finished: true, paused: false, missingId: null };
+    }
 
     const stock = this.getCapsuleStockMap(capsules);
-    const cost = node.cost || {};
-    const debt = { ...(prog.debt || {}) };
+    let maxAllowedB = stepB;
+    let missingId = null;
 
-    // Определяем, на какую долю frac (0..1) текущего шага хватает всех ресурсов в капсулах
-    let frac = 1.0, missingId = null;
     for (const [id, totalNeed] of Object.entries(cost)) {
       if (totalNeed <= 0) continue;
       const isDisc = CATALOG[id]?.unit === 'шт' || CATALOG[id]?.unit === 'м';
-      const needStep = (totalNeed / totalB) * stepB;
+      const paid = Math.min(totalNeed, consumed[id] || 0);
+      const unpaid = Math.max(0, totalNeed - paid);
+      if (unpaid <= (isDisc ? 0 : 0.0001)) continue;
+
       const avail = stock[id] || 0;
+      const targetNextB = prog.doneBytes + stepB;
+      const wantAtEnd = targetNextB >= totalB - 0.05;
+      const targetPaid = isDisc
+        ? (wantAtEnd ? totalNeed : Math.min(totalNeed, Math.floor((totalNeed * targetNextB) / totalB + 1e-6)))
+        : (wantAtEnd ? totalNeed : Math.min(totalNeed, (totalNeed * targetNextB) / totalB));
+      const needNow = Math.max(0, targetPaid - paid);
 
       if (isDisc) {
-        const wantWhole = Math.floor((debt[id] || 0) + needStep + (stepB >= remB - 0.001 ? 0.9999 : 0.0001));
-        if (wantWhole > avail) {
-          const maxBForAvail = avail > 0 ? Math.max(0, ((avail + 0.999 - (debt[id] || 0)) * totalB) / totalNeed) : Math.max(0, ((0.999 - (debt[id] || 0)) * totalB) / totalNeed);
-          const f = Math.min(1, maxBForAvail / Math.max(0.0001, stepB));
-          if (f < frac) { frac = f; missingId = id; }
+        if (needNow > avail + 1e-6) {
+          const maxPaid = Math.min(totalNeed, paid + Math.floor(avail + 1e-6));
+          // Можно дойти вплоть до следующего целого порога (но не завершить, если maxPaid < totalNeed)
+          const maxBytePos = maxPaid >= totalNeed ? totalB : Math.max(prog.doneBytes, ((maxPaid + 0.999) / totalNeed) * totalB);
+          const allowB = Math.max(0, Math.min(stepB, maxBytePos - prog.doneBytes - (maxPaid < totalNeed ? 0.05 : 0)));
+          if (allowB < maxAllowedB) { maxAllowedB = allowB; missingId = id; }
         }
-      } else if (avail + 0.00001 < needStep) {
-        const f = avail / Math.max(0.00001, needStep);
-        if (f < frac) { frac = f; missingId = id; }
+      } else if (avail + 0.0001 < needNow) {
+        const allowPaid = paid + avail;
+        const maxBytePos = (allowPaid / totalNeed) * totalB;
+        const allowB = Math.max(0, Math.min(stepB, maxBytePos - prog.doneBytes));
+        if (allowB < maxAllowedB) { maxAllowedB = allowB; missingId = id; }
       }
     }
 
-    const actualB = Number((stepB * frac).toFixed(4));
-    if (actualB <= 0.0001) return { advancedBytes: 0, finished: false, paused: true, missingId };
+    const actualB = Number(Math.max(0, maxAllowedB).toFixed(4));
+    const finishing = (prog.doneBytes + actualB >= totalB - 0.05) && !missingId;
+    if (actualB <= 0.0001 && !finishing) {
+      return { advancedBytes: 0, finished: false, paused: true, missingId };
+    }
 
-    const finishing = prog.doneBytes + actualB >= totalB - 0.01;
+    const nextDone = finishing ? totalB : Math.min(totalB, prog.doneBytes + actualB);
     for (const [id, totalNeed] of Object.entries(cost)) {
       if (totalNeed <= 0) continue;
       const isDisc = CATALOG[id]?.unit === 'шт' || CATALOG[id]?.unit === 'м';
-      const needActual = (totalNeed / totalB) * actualB;
-      if (isDisc) {
-        const acc = (debt[id] || 0) + needActual;
-        const spendWhole = finishing ? Math.ceil(acc - 0.0001) : Math.floor(acc + 0.0001);
-        if (spendWhole > 0) this.consumeFromCapsules(capsules, id, spendWhole);
-        debt[id] = Math.max(0, Number((acc - spendWhole).toFixed(5)));
-      } else {
-        this.consumeFromCapsules(capsules, id, needActual);
+      const paid = Math.min(totalNeed, consumed[id] || 0);
+      const targetPaid = isDisc
+        ? (finishing ? totalNeed : Math.min(totalNeed, Math.floor((totalNeed * nextDone) / totalB + 1e-6)))
+        : (finishing ? totalNeed : Math.min(totalNeed, (totalNeed * nextDone) / totalB));
+      const toSpend = Math.max(0, targetPaid - paid);
+      if (toSpend > (isDisc ? 0 : 0.0001)) {
+        const spent = this.consumeFromCapsules(capsules, id, isDisc ? Math.round(toSpend) : toSpend);
+        consumed[id] = Number(Math.min(totalNeed, paid + spent).toFixed(5));
       }
     }
 
-    const nextDone = Math.min(totalB, prog.doneBytes + actualB);
-    if (nextDone >= totalB - 0.01) {
+    if (finishing) {
       this.unlock(bpId);
-      return { advancedBytes: actualB, finished: true, paused: false, missingId: null };
+      return { advancedBytes: Math.max(actualB, remB), finished: true, paused: false, missingId: null };
     }
 
-    this.setDoneBytes(bpId, nextDone, false, debt);
-    return { advancedBytes: actualB, finished: false, paused: frac < 0.999, missingId: frac < 0.999 ? missingId : null };
+    this.setDoneBytes(bpId, nextDone, false, consumed);
+    const wasPaused = Boolean(missingId) && actualB < stepB - 0.01;
+    return { advancedBytes: actualB, finished: false, paused: wasPaused, missingId: wasPaused ? missingId : null };
   }
 
   installComputerModule(modKey, inventory) {

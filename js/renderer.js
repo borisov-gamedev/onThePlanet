@@ -1,10 +1,10 @@
 import { REGISTRY } from './registry.js';
 import { CONFIG, CATALOG } from './config.js';
 import { perlin2D } from './systems/world.js';
-import { getIcon } from './icons.js';
+import { getIcon } from './icons/index.js';
 import { buildPlayerSpriteSvg } from './icons/nature.js';
 import { FLUID_COLORS } from './systems/logistics.js';
-import { STRUCTURE_DEFS, getDomeAreaStats, getDomeTerminalPos } from './structures.js';
+import { STRUCTURE_DEFS, getDomeAreaStats, getDomeTerminalPos } from './systems/structures.js';
 
 const fmtKg = w => w >= 1 ? w.toFixed(1) : Number(w.toFixed(2)).toString();
 
@@ -78,7 +78,12 @@ export class CssRenderer {
   /**
    * Полная очистка DOM-пула и кэшей мира при смене сохранения или старте новой игры.
    */
+  invalidateTerrainCache() {
+    this._terrCacheValid = false;
+  }
+
   clearWorld() {
+    this._terrCacheValid = false;
     for (const el of this.domPool.values()) el.remove();
     this.domPool.clear();
     this.entityFacingLeft.clear();
@@ -211,16 +216,20 @@ export class CssRenderer {
 
   getPlayerLightRig(player) {
     const slots = player.inventory?.slots || {};
+    const mhObj = slots['mod-headlamp-1'], mhDef = mhObj && CATALOG[mhObj.id];
     const hObj = slots['head'], hDef = hObj && CATALOG[hObj.id];
-    const hasHeadlamp = Boolean(hDef?.isHeadlamp && hObj.active && (hObj.chargeEu ?? 0) > 0.01);
+    const activeHlDef = (mhDef?.isHeadlamp && mhObj.active && (mhObj.chargeEu ?? 0) > 0.01)
+      ? mhDef
+      : (hDef?.isHeadlamp && hObj.active && (hObj.chargeEu ?? 0) > 0.01) ? hDef : null;
+    const hasHeadlamp = Boolean(activeHlDef);
     let hasFlashlight = false;
     for (const [sid, obj] of Object.entries(slots)) {
       if (obj && (sid.startsWith('belt-') || sid.startsWith('grid-')) && CATALOG[obj.id]?.isFlashlight && obj.active && (obj.chargeEu ?? 0) > 0.01) { hasFlashlight = true; break; }
     }
     return {
       hasHeadlamp, hasFlashlight,
-      headlampRangeM: hDef?.rangeM || CONFIG.LIGHT?.HEADLAMP_RANGE_M || 13.5,
-      headlampConeRad: ((hDef?.coneDeg || CONFIG.LIGHT?.HEADLAMP_CONE_DEG || 110) * Math.PI) / 180,
+      headlampRangeM: activeHlDef?.rangeM || CONFIG.LIGHT?.HEADLAMP_RANGE_M || 13.5,
+      headlampConeRad: ((activeHlDef?.coneDeg || CONFIG.LIGHT?.HEADLAMP_CONE_DEG || 110) * Math.PI) / 180,
     };
   }
 
@@ -246,9 +255,10 @@ export class CssRenderer {
     const PPM = CONFIG.PIXELS_PER_METER, halfW = vw / 2 / PPM, halfH = vh / 2 / PPM;
     const visPonds = world.ponds.filter(p => Math.abs(p.x - viewX) <= halfW + p.radius + 3 && Math.abs(p.y - viewY) <= halfH + p.radius + 3);
     const iceSig = visPonds.map(p => `${p.id}:${Math.round(p.iceThicknessCm || 0)}:${(p.iceHoles || []).length}`).join('|')
-      + '#' + [...(world.seaPonds?.values() || [])].map(s => `${Math.round(s.iceThicknessCm || 0)}:${(s.iceHoles || []).length}`).join('|');
+      + '#' + [...(world.seaPonds?.values() || [])].map(s => `${Math.round(s.iceThicknessCm || 0)}:${(s.iceHoles || []).length}`).join('|')
+      + '#' + (world.blastedCliffs?.length || 0);
 
-    const STEP = 12, MARGIN = 14, stepM = STEP / PPM;
+    const STEP = 4, MARGIN = 22, stepM = STEP / PPM;
     const worldLeft = viewX - halfW, worldTop = viewY - halfH;
     const sw = vw / STEP, sh = vh / STEP;
     const bw = Math.ceil(sw) + MARGIN * 2 + 2;
@@ -370,14 +380,22 @@ export class CssRenderer {
         ctx.fillStyle = '#0c4a6e'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#e0f2fe'; ctx.stroke();
       }
     }
-    this.drawMountainRanges(ctx, { x: viewX, y: viewY }, halfW, halfH, world, PPM);
+    /* NO_BARRIER_WALL_SPIKES_V1 */
     ctx.restore();
   }
 
+  /* CLIFF_TERRAIN_BAKE_V2 */
   bakeTerrainRect(x0, y0, w, h, world, seaPonds, thinMax, stepM) {
     if (w <= 0 || h <= 0) return;
     const img = this.terrainBufCtx.createImageData(w, h), d = img.data;
-    const ss = (e0, e1, v) => { const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+    const clamp255 = (v) => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
+    const waterPal = {
+      dirty:       [[44, 156, 206], [12, 74, 110]],
+      salty:       [[46, 166, 216], [10, 64, 114]],
+      toxic:       [[168, 85, 247], [59, 7, 100]],
+      acid:        [[163, 230, 53], [54, 83, 20]],
+      radioactive: [[250, 204, 21], [120, 53, 15]],
+    };
 
     for (let ly = 0; ly < h; ly++) {
       const wy = this._terrOriginY + (y0 + ly + 0.5) * stepM;
@@ -386,73 +404,99 @@ export class CssRenderer {
         const bl = world.getBiomeBlendAt(wx, wy, false);
         let [r, g, b] = bl.rgb;
 
-        const seaEd = bl.seaEdgeDistM || 0;
-        if (!bl.isBarrier && seaEd > 13.6) {
+        if (bl.isLavaSea) {
+          const a = Math.sin(wx * 0.45 + Math.cos(wy * 0.36) * 1.4);
+          const c2 = Math.cos(wy * 0.45 - Math.sin(wx * 0.36) * 1.3);
+          const v = Math.max(0, Math.min(1, 0.52 + a * c2 * 0.42));
+          if (bl.basinDepthM < 0.70) {
+            const rim = bl.basinDepthM / 0.70;
+            r = 44 + (212 - 44) * rim; g = 28 + (60 - 28) * rim; b = 24 + (12 - 24) * rim;
+          } else if (v > 0.75) {
+            const t = (v - 0.75) / 0.25;
+            r = 255; g = 205 + t * 48; b = 62 + t * 112;
+          } else if (v > 0.40) {
+            const t = (v - 0.40) / 0.35;
+            r = 228 + t * 27; g = 88 + t * 117; b = 12 + t * 50;
+          } else {
+            r = 146 + v * 170; g = 26 + v * 125; b = 8 + v * 10;
+          }
+        } else if (bl.seaDepthM > 0) {
           const seaProxy = bl.seaUid ? seaPonds?.get(bl.seaUid) : null;
           const iceCm = seaProxy?.iceThicknessCm || 0;
-          const evalSeaPx = (ed) => {
-            const sd = ed - 16.0;
-            const wet = ss(-2.4, 0.0, sd);
-            const sr = r * (1 - wet * 0.22), sg = g * (1 - wet * 0.22), sb = b * (1 - wet * 0.22);
-            const wt = ss(-0.42, 0.52, sd);
-            if (wt <= 0.001) return [sr, sg, sb];
-            let wr, wg, wb;
-            if (iceCm > thinMax) { wr = 212; wg = 236; wb = 248; }
-            else if (iceCm >= 1) { wr = 98; wg = 188; wb = 232; }
-            else {
-              const df = Math.min(1, Math.max(0, sd) / 18);
-              wr = 46 * (1 - df) + 10 * df; wg = 166 * (1 - df) + 64 * df; wb = 216 * (1 - df) + 114 * df;
-              const fm = Math.exp(-Math.pow((sd - 0.35) / 0.72, 2)) * 0.62;
-              wr += (232 - wr) * fm; wg += (248 - wg) * fm; wb += (255 - wb) * fm;
-            }
-            return [sr + (wr - sr) * wt, sg + (wg - sg) * wt, sb + (wb - sb) * wt];
-          };
-          if (Math.abs(seaEd - 16.0) < 2.4) {
-            const q = stepM * 0.25;
-            const c1 = evalSeaPx(world.getSeaDepthAt(wx - q, wy - q).edgeDistM);
-            const c2 = evalSeaPx(world.getSeaDepthAt(wx + q, wy - q).edgeDistM);
-            const c3 = evalSeaPx(world.getSeaDepthAt(wx - q, wy + q).edgeDistM);
-            const c4 = evalSeaPx(world.getSeaDepthAt(wx + q, wy + q).edgeDistM);
-            r = Math.round((c1[0] + c2[0] + c3[0] + c4[0]) * 0.25);
-            g = Math.round((c1[1] + c2[1] + c3[1] + c4[1]) * 0.25);
-            b = Math.round((c1[2] + c2[2] + c3[2] + c4[2]) * 0.25);
+          if (iceCm > thinMax) {
+            r = 212; g = 236; b = 248;
+          } else if (iceCm >= 1) {
+            r = 98; g = 188; b = 232;
           } else {
-            const c = evalSeaPx(seaEd);
-            r = Math.round(c[0]); g = Math.round(c[1]); b = Math.round(c[2]);
-          }
-        } else if (bl.isBarrier) {
-          const h0 = 1 - Math.abs(perlin2D(wx * 0.14, wy * 0.14, 307) * 2 - 1);
-          const h1 = (1 - Math.abs(perlin2D(wx * 0.34, wy * 0.34, 419) * 2 - 1)) * 0.5;
-          const hC = h0 + h1;
-          const hL = (1 - Math.abs(perlin2D((wx - 0.45) * 0.14, (wy - 0.45) * 0.14, 307) * 2 - 1))
-                   + (1 - Math.abs(perlin2D((wx - 0.45) * 0.34, (wy - 0.45) * 0.34, 419) * 2 - 1)) * 0.5;
-          const slope = Math.max(-1, Math.min(1, (hC - hL) * 4.5));
-          const bf = bl.barrierFrac !== undefined ? bl.barrierFrac : 1;
-          if (bl.latY < 0) {
-            const snow = Math.max(0, Math.min(1, (hC - 0.88) * 3.2)) * bf;
-            const tr = (54 + slope * 38 + hC * 16) * (1 - snow) + 236 * snow;
-            const tg = (66 + slope * 42 + hC * 18) * (1 - snow) + 244 * snow;
-            const tb = (82 + slope * 46 + hC * 22) * (1 - snow) + 252 * snow;
-            r = Math.round(r * (1 - bf) + tr * bf); g = Math.round(g * (1 - bf) + tg * bf); b = Math.round(b * (1 - bf) + tb * bf);
-          } else {
-            const dust = Math.max(0, Math.min(1, (hC - 0.92) * 2.8)) * bf;
-            const tr = (96 + slope * 50 + hC * 24) * (1 - dust) + 196 * dust;
-            const tg = (62 + slope * 34 + hC * 16) * (1 - dust) + 138 * dust;
-            const tb = (50 + slope * 26 + hC * 12) * (1 - dust) + 98 * dust;
-            r = Math.round(r * (1 - bf) + tr * bf); g = Math.round(g * (1 - bf) + tg * bf); b = Math.round(b * (1 - bf) + tb * bf);
+            const [shCol, dpCol] = waterPal[bl.waterQuality] || waterPal.dirty;
+            const df = Math.min(1, bl.seaDepthM / 14);
+            r = shCol[0] * (1 - df) + dpCol[0] * df;
+            g = shCol[1] * (1 - df) + dpCol[1] * df;
+            b = shCol[2] * (1 - df) + dpCol[2] * df;
+            const foam = Math.exp(-Math.pow((bl.seaDepthM - 0.28) / 0.42, 2)) * 0.60;
+            r += (234 - r) * foam; g += (248 - g) * foam; b += (255 - b) * foam;
           }
         } else {
-          const n = (perlin2D(wx * 0.14, wy * 0.14, 521) - 0.5) * 16;
-          r = Math.max(0, Math.min(255, r + n)); g = Math.max(0, Math.min(255, g + n)); b = Math.max(0, Math.min(255, b + n));
-        }
+          // Мелкозернистая фактура грунта + плавная светотень высоты
+          const n1 = (perlin2D(wx * 0.16, wy * 0.16, 521) - 0.5) * 14;
+          const n2 = (perlin2D(wx * 0.65, wy * 0.65, 577) - 0.5) * 8;
+          const elevLift = Math.max(-6, Math.min(18, (bl.h - 0.35) * 18));
+          r += n1 + n2 + elevLift; g += n1 + n2 + elevLift; b += n1 + n2 + elevLift;
 
+          /* TAPERED_CLIFF_RENDER_V1 */
+          const cl = bl.cliff;
+          if (cl && cl.nearCliff) {
+            const rockN = perlin2D(wx * 0.55, wy * 0.55, 881);
+            const crackN = perlin2D(wx * 1.45, wy * 1.45, 947);
+            const cStr = cl.cliffStrength ?? 0;
+            const hw = cl.effHalfW || 0;
+            if (cStr > 0.08 && hw > 0.14 && !cl.isBlasted) {
+              const sunDot = (-cl.gx * 0.62 - cl.gy * 0.78) / Math.max(0.001, cl.gMag);
+              const isCold = bl.primaryId === 'snow_peaks' || bl.primaryId === 'polar_wasteland' || bl.primaryId === 'permafrost' || bl.primaryId === 'cryo_crystals';
+              const isHot = bl.primaryId === 'magma_rifts';
+              const baseRock = isCold ? [94, 118, 138] : isHot ? [64, 44, 42] : [82, 78, 74];
+              const rimRock  = isCold ? [216, 232, 245] : isHot ? [118, 76, 62] : [144, 138, 126];
+              const taperAlpha = Math.min(1, cStr / 0.36);
+
+              if (cl.side < 0) {
+                if (cl.distM <= hw) {
+                  const frac = cl.distM / hw;
+                  const shade = 0.74 + sunDot * 0.24 + (rockN - 0.5) * 0.34 + (crackN - 0.5) * 0.16;
+                  let rr = baseRock[0] * shade, rg = baseRock[1] * shade, rb = baseRock[2] * shade;
+                  if (cl.distM < Math.min(0.22, hw * 0.25)) { rr *= 0.50; rg *= 0.50; rb *= 0.50; }
+                  else if (Math.abs(frac - 0.52) < 0.09 && rockN > 0.42) { rr *= 0.78; rg *= 0.78; rb *= 0.78; }
+                  const edgeBlend = frac > 0.80 ? (1 - frac) / 0.20 : 1.0;
+                  const blend = edgeBlend * taperAlpha;
+                  r = r * (1 - blend) + rr * blend;
+                  g = g * (1 - blend) + rg * blend;
+                  b = b * (1 - blend) + rb * blend;
+                } else if (cl.distM <= hw + 1.25 * taperAlpha) {
+                  const sh = (1 - (cl.distM - hw) / Math.max(0.1, 1.25 * taperAlpha)) * 0.32 * taperAlpha;
+                  r *= (1 - sh); g *= (1 - sh); b *= (1 - sh);
+                }
+              } else {
+                const topW = Math.min(1.0, hw * 0.60);
+                if (cl.distM <= topW) {
+                  const k = (1 - cl.distM / Math.max(0.08, topW)) * 0.78 * taperAlpha;
+                  const hi = 0.96 + sunDot * 0.16 + (rockN - 0.5) * 0.18;
+                  r = r * (1 - k) + rimRock[0] * hi * k;
+                  g = g * (1 - k) + rimRock[1] * hi * k;
+                  b = b * (1 - k) + rimRock[2] * hi * k;
+                }
+              }
+            } else if (cl.isBlasted && cl.distM <= (cl.halfW || 1.5) + 0.4) {
+              const k = (1 - cl.distM / ((cl.halfW || 1.5) + 0.4)) * 0.62;
+              const rub = 96 + (rockN - 0.5) * 52 + (crackN - 0.5) * 24;
+              r = r * (1 - k) + rub * k; g = g * (1 - k) + (rub - 4) * k; b = b * (1 - k) + (rub - 9) * k;
+            }
+          }
+        }
         const idx = (ly * w + lx) * 4;
-        d[idx] = r; d[idx + 1] = g; d[idx + 2] = b; d[idx + 3] = 255;
+        d[idx] = clamp255(r); d[idx + 1] = clamp255(g); d[idx + 2] = clamp255(b); d[idx + 3] = 255;
       }
     }
     this.terrainBufCtx.putImageData(img, x0, y0);
   }
-
   drawMountainRanges(ctx, player, halfW, halfH, world, PPM) {
     const wTop = player.y - halfH - 5, wBot = player.y + halfH + 5;
     if (wTop > -1640 && wBot < 1140) return;
@@ -594,6 +638,17 @@ export class CssRenderer {
       for (const n of world.getVisibleNodes(player.x, player.y, hvW, hvH)) {
         if (n.kind === 'magma_rift') cutCircle(n.x, n.y, 4.2 * (n.scale || 1) * flicker, 0.78, 'rgba(255, 115, 30, 0.16)');
       }
+      /* LAVA_SEA_NIGHT_GLOW_V1 */
+      if (player.y > 700) {
+        const gStep = 6.5;
+        for (let gy = Math.floor((viewY - hvH) / gStep) * gStep; gy <= viewY + hvH; gy += gStep) {
+          for (let gx = Math.floor((viewX - hvW) / gStep) * gStep; gx <= viewX + hvW; gx += gStep) {
+            if (world.getBiomeBlendAt(gx, gy, false).isLavaSea) {
+              cutCircle(gx, gy, 7.2 * flicker, 0.86, 'rgba(255, 108, 22, 0.22)');
+            }
+          }
+        }
+      }
     }
     for (const s of structures.structures) {
       if (!s.built) continue;
@@ -707,7 +762,7 @@ export class CssRenderer {
     wrap.style.transform = this.playerFacingLeft ? 'scaleX(-1)' : 'scaleX(1)';
 
     const slots = player.inventory?.slots || {}, handId = player.getActiveBeltSlotInfo()?.item?.id || null, flOn = this.hasActiveFlashlight(player);
-    const sig = `${slots['backpack']?.id || ''}|${slots['outerwear']?.id || ''}|${slots['armor']?.id || ''}|${slots['respirator']?.id || ''}|${slots['head']?.id || ''}|${handId || ''}|${flOn ? 1 : 0}`;
+    const sig = `${slots['backpack']?.id || ''}|${slots['outerwear']?.id || ''}|${slots['armor']?.id || ''}|${slots['respirator']?.id || ''}|${slots['head']?.id || ''}|${slots['mod-headlamp-1']?.id || ''}|${handId || ''}|${flOn ? 1 : 0}`;
     if (sig !== this.lastPlayerSpriteSig) { this.lastPlayerSpriteSig = sig; wrap.innerHTML = buildPlayerSpriteSvg(slots, handId, flOn); }
 
     if (flOn && !player.isHidingInTent) {
@@ -822,8 +877,44 @@ export class CssRenderer {
       if (updateFn) updateFn(el);
     };
 
-    // Ресурсные узлы
-    for (const n of world.getVisibleNodes(player.x, player.y, half.w, half.h)) {
+    /* RENDER_NODES_OCCLUDE_V2 */
+    const visNodes = world.getVisibleNodes(player.x, player.y, half.w, half.h);
+    const groundItemsForTree = [];
+    for (let i = 0; i < visNodes.length; i++) {
+      const gn = visNodes[i];
+      if (gn.kind === 'stick' || gn.kind === 'stone' || gn.kind === 'grass' || gn.kind === 'bush' || gn.kind === 'cactus') groundItemsForTree.push(gn);
+    }
+    const isTreeOccluding = (tx, ty, canR) => {
+      const checkPt = (px, py, pad = 0.25) => {
+        const dx = px - tx, dy = py - ty;
+        return Math.abs(dx) <= canR + pad && dy <= canR * 0.55 + pad && dy >= -(canR * 1.15 + pad);
+      };
+      if (checkPt(player.x, player.y, 0.30)) return true;
+      for (const m of entities.monsters) if (checkPt(m.x, m.y, 0.28)) return true;
+      for (const a of (entities.animals || [])) if (checkPt(a.x, a.y, 0.28)) return true;
+      for (const c of (entities.corpses || [])) if (checkPt(c.x, c.y, 0.25)) return true;
+      for (const d of world.lootDrops) if (checkPt(d.x, d.y, 0.22)) return true;
+      for (const g of groundItemsForTree) if (checkPt(g.x, g.y, 0.18)) return true;
+      return false;
+    };
+
+    const getBushVisualKey = (n) => {
+      if (n.isPlanted && n.stage === 'sprout') return 'bush_sprout_world';
+      if (n.isCrop) return n.iconKey || 'bush_empty';
+      if (n.harvested) return 'bush_empty';
+      const bySub = { blue_berry: 'bush_blue_berry', water_berry: 'bush_water_berry', red_berry: 'bush_red_berry', flowers: 'bush_flowers' };
+      return bySub[n.sub || n.speciesKey] || 'bush_empty';
+    };
+
+    const getRockIconKey = (n) => {
+      const idx = (n.shapeIdx ?? (Math.abs(Math.round(n.x * 7 + n.y * 13)) % 6)) % 6;
+      if (n.kind === 'boulder') return `boulder_${idx}`;
+      const subMap = { iron: 'iron', copper: 'copper', coal: 'coal', cryo: 'cryo', uranium: 'uranium', lead: 'lead', magma: 'magma' };
+      const pSub = n.primaryResource === 'lead_ore' ? 'lead' : n.primaryResource === 'magma_crystal' ? 'magma' : (subMap[n.sub] || 'iron');
+      return `vein_${pSub}_${idx}`;
+    };
+
+    for (const n of visNodes) {
       const key = `node:${n.id}`;
       if (n.kind === 'magma_rift') {
         syncEl(key, n.x, n.y, () => {
@@ -836,45 +927,51 @@ export class CssRenderer {
         });
         continue;
       }
-      if (n.kind === 'pond') {
-        const cm = n.iceThicknessCm || 0, tier = cm > (CONFIG.WATER?.ICE_THIN_MAX_CM ?? 10) ? 'thick' : cm >= 1 ? 'thin' : 'open';
-        const pSig = `${tier}:${(n.iceHoles || []).length}`;
-        syncEl(key, n.x, n.y, () => {
-          const el = document.createElement('div'); el.dataset.entityType = 'node'; el.dataset.entityId = n.id; el.className = 'entity node-entity node-pond';
-          const px = (n.radius + 0.25) * 2 * PPM; el.style.width = `${px}px`; el.style.height = `${px}px`; return el;
-        }, (el) => { if (el.dataset.pondSig !== pSig) { el.dataset.pondSig = pSig; el.innerHTML = this.buildPondSvg(n); } });
-        continue;
-      }
+      if (n.kind === 'pond') continue;
       if (n.kind === 'thick_tree') {
         syncEl(key, n.x, n.y, () => {
           const el = document.createElement('div'); el.className = 'entity node-thick_tree';
-          const px = (n.canopyRadius || 1.0) * 2 * PPM; el.style.width = `${px}px`; el.style.height = `${px}px`;
+          const px = (n.canopyRadius || 1.05) * 2 * PPM; el.style.width = `${px}px`; el.style.height = `${px}px`;
           el.innerHTML = `<div class="tree-trunk" data-entity-type="node" data-entity-id="${n.id}" title="Большое дерево"></div><div class="tree-canopy">${getIcon(n.iconKey || 'thick_tree')}</div>`; return el;
         }, (el) => {
-          el.classList.toggle('under-player', Math.hypot(player.x - n.x, player.y - n.y) <= (n.canopyRadius || 1.0));
+          el.classList.toggle('tree-occluding', isTreeOccluding(n.x, n.y, n.canopyRadius || 1.05));
           const ts = n.treeState || 'alive';
           if (el.dataset.treeState !== ts) { el.dataset.treeState = ts; el.querySelector('.tree-canopy').innerHTML = getIcon(n.iconKey || 'thick_tree'); }
         });
         continue;
       }
+      if (n.kind === 'boulder' || n.kind === 'vein') {
+        syncEl(key, n.x, n.y, () => {
+          const el = document.createElement('div'); el.dataset.entityType = 'node'; el.dataset.entityId = n.id;
+          const vSub = n.primaryResource === 'magma_crystal' ? 'magma' : (n.sub || '');
+          el.className = `entity node-entity node-${n.kind}${n.kind === 'vein' ? ` vein-${vSub}` : ''}`;
+          const sc = n.visualScale || 1.0;
+          el.style.width = `${Math.round(52 * sc)}px`; el.style.height = `${Math.round(44 * sc)}px`;
+          el.innerHTML = getIcon(getRockIconKey(n));
+          return el;
+        });
+        continue;
+      }
       syncEl(key, n.x, n.y, () => {
         const el = document.createElement('div'); el.dataset.entityType = 'node'; el.dataset.entityId = n.id;
-        el.className = `entity node-entity node-${n.kind}${n.kind === 'vein' ? ` vein-${n.sub}` : ''}`;
-        if (n.iconKey) el.innerHTML = getIcon(n.iconKey); return el;
+        el.className = `entity node-entity node-${n.kind}`;
+        if (n.kind === 'bush') el.innerHTML = getIcon(getBushVisualKey(n));
+        else if (n.iconKey) el.innerHTML = getIcon(n.iconKey);
+        return el;
       }, (el) => {
         if (n.kind === 'bush') {
           const isSp = n.isPlanted && n.stage === 'sprout';
           el.classList.toggle('node-sprout', Boolean(isSp)); el.classList.toggle('empty', !isSp && n.harvested);
-          el.style.boxShadow = n.fertilized ? '0 0 8px rgba(74, 222, 128, 0.85)' : '';
-          const ico = isSp ? (n.sproutIconKey || n.sproutItemId || 'bush_sprout') : (!n.harvested ? n.iconKey : '');
-          if (el.dataset.icoState !== ico) { el.dataset.icoState = ico; el.innerHTML = ico ? getIcon(ico) : ''; }
+          el.style.filter = n.fertilized ? 'drop-shadow(0 0 6px rgba(74, 222, 128, 0.85))' : '';
+          const ico = getBushVisualKey(n);
+          if (el.dataset.icoState !== ico) { el.dataset.icoState = ico; el.innerHTML = getIcon(ico); }
         } else if (n.kind === 'tree') {
+          el.classList.toggle('tree-occluding', isTreeOccluding(n.x, n.y, 0.72));
           const ts = `${n.treeState || 'alive'}:${n.leafless ? 1 : 0}`;
-          if (el.dataset.treeState !== ts) { el.dataset.treeState = ts; el.innerHTML = getIcon(n.iconKey || 'tree'); el.style.opacity = n.leafless && n.treeState === 'alive' ? '0.7' : '1'; }
+          if (el.dataset.treeState !== ts) { el.dataset.treeState = ts; el.innerHTML = getIcon(n.iconKey || 'tree'); el.style.opacity = n.leafless && n.treeState === 'alive' ? '0.72' : ''; }
         }
       });
     }
-
     // Кабели EU
     for (const cab of powerGrid.cables) {
       if (Math.max(cab.ax, cab.bx) < player.x - half.w - 4 || Math.min(cab.ax, cab.bx) > player.x + half.w + 4 || Math.max(cab.ay, cab.by) < player.y - half.h - 4 || Math.min(cab.ay, cab.by) > player.y + half.h + 4) continue;
@@ -923,10 +1020,26 @@ export class CssRenderer {
           if (!st.built) { bar.style.display = 'block'; bar.firstChild.style.width = `${Math.round(structures.getBuildProgress(st) * 100)}%`; bar.firstChild.style.background = '#4dabf7'; }
           else if (dp > 0) { bar.style.display = 'block'; bar.firstChild.style.width = `${Math.round((1 - dp) * 100)}%`; bar.firstChild.style.background = '#ff6b6b'; }
           else bar.style.display = 'none';
-          const rPx = sizePx / 2, dSig = `${(st.entrances || []).join(',')}`;
+          const rPx = sizePx / 2, drs = st.doors || [];
+          const dSig = (st.entrances || [Math.PI / 2]).map((a, i) => `${a.toFixed(2)}:${drs[i]?.open ? 1 : 0}:${drs[i]?.auto === false ? 0 : 1}:${drs[i]?.airlockBuilt ? 1 : 0}:${drs[i]?.airlockOuterOpen ? 1 : 0}`).join('|');
           if (el.dataset.doorSig !== dSig) {
             el.dataset.doorSig = dSig; const dBox = el.querySelector('.dome-doors'); dBox.innerHTML = '';
-            for (const ang of (st.entrances || [Math.PI / 2])) { const d = document.createElement('div'); d.className = 'dome-door'; d.style.left = `${rPx + Math.cos(ang) * (rPx - 2)}px`; d.style.top = `${rPx + Math.sin(ang) * (rPx - 2)}px`; d.style.transform = `translate(-50%, -50%) rotate(${ang + Math.PI / 2}rad)`; dBox.appendChild(d); }
+            (st.entrances || [Math.PI / 2]).forEach((ang, i) => {
+              const dr = drs[i];
+              if (dr?.airlockBuilt) {
+                const corr = document.createElement('div'); corr.className = `dome-airlock ${dr.airlockOuterOpen ? 'airlock-outer-open' : ''}`;
+                corr.dataset.entityType = 'dome_door'; corr.dataset.entityId = `${st.id}:${i}`;
+                const off = 0.78 * PPM;
+                corr.style.left = `${rPx + Math.cos(ang) * (rPx + off)}px`; corr.style.top = `${rPx + Math.sin(ang) * (rPx + off)}px`;
+                corr.style.transform = `translate(-50%, -50%) rotate(${ang + Math.PI / 2}rad)`;
+                dBox.appendChild(corr);
+              }
+              const d = document.createElement('div'); d.className = `dome-door ${dr?.open ? 'door-open' : ''} ${dr?.auto === false ? 'door-manual' : ''}`;
+              d.dataset.entityType = 'dome_door'; d.dataset.entityId = `${st.id}:${i}`;
+              d.style.left = `${rPx + Math.cos(ang) * (rPx - 2)}px`; d.style.top = `${rPx + Math.sin(ang) * (rPx - 2)}px`;
+              d.style.transform = `translate(-50%, -50%) rotate(${ang + Math.PI / 2}rad)`;
+              dBox.appendChild(d);
+            });
           }
           const sList = st.sockets || [], sSig = sList.map(sk => `${sk.id}:${sk.angle.toFixed(2)}:${sk.powered ? 1 : 0}`).join('|');
           if (el.dataset.sockSig !== sSig) {
@@ -950,15 +1063,33 @@ export class CssRenderer {
         continue;
       }
 
+      /* DRONE_SHADOW_LIFT_V1 */
       syncEl(key, st.x, st.y, () => {
         const el = document.createElement('div'); el.dataset.entityType = 'structure'; el.dataset.entityId = st.id;
         el.className = `entity struct-entity struct-${st.kind}`; el.style.width = `${sizePx}px`; el.style.height = `${sizePx}px`;
-        el.innerHTML = `<div class="struct-ico-wrap">${getIcon(def.iconKey)}</div><div class="struct-prog"><div class="struct-prog-fill"></div></div>`;
+        const shadowHtml = st.kind === 'drone' ? '<div class="drone-shadow"></div>' : '';
+        el.innerHTML = `${shadowHtml}<div class="struct-ico-wrap">${getIcon(def.iconKey)}</div><div class="struct-prog"><div class="struct-prog-fill"></div></div>`;
         return el;
       }, (el) => {
         el.classList.toggle('projection', !st.built);
         const ico = el.querySelector('.struct-ico-wrap');
-        if (st.rotationDeg) ico.style.transform = `rotate(${st.rotationDeg}deg)`;
+        if (st.kind === 'drone') {
+          const alt = Math.max(0, st.altitudeM || 0);
+          const altFrac = Math.min(1, alt / 1.65);
+          const bob = alt > 0.08 ? Math.sin(performance.now() * 0.0055) * 2.4 * altFrac : 0;
+          const liftPx = alt * 26 + bob;
+          const sc = 1 + altFrac * 0.16;
+          ico.style.transform = `translate3d(0, ${(-liftPx).toFixed(1)}px, 0) scale(${sc.toFixed(3)})`;
+          el.classList.toggle('drone-airborne', alt > 0.05);
+          const sh = el.querySelector('.drone-shadow');
+          if (sh) {
+            const shScale = 1 - altFrac * 0.28;
+            sh.style.opacity = (alt > 0.02 ? (0.54 - altFrac * 0.18) : 0.36).toFixed(2);
+            sh.style.transform = `translate(-50%, -50%) scale(${shScale.toFixed(3)})`;
+          }
+        } else if (st.rotationDeg || st.kind === 'rover') {
+          ico.style.transform = `rotate(${st.rotationDeg || 0}deg)`;
+        }
         const bar = el.querySelector('.struct-prog'), dp = st.dismantleState ? st.dismantleState.progress : 0;
         if (!st.built) { bar.style.display = 'block'; bar.firstChild.style.width = `${Math.round(structures.getBuildProgress(st) * 100)}%`; bar.firstChild.style.background = '#4dabf7'; }
         else if (dp > 0) { bar.style.display = 'block'; bar.firstChild.style.width = `${Math.round((1 - dp) * 100)}%`; bar.firstChild.style.background = '#ff6b6b'; }
@@ -972,7 +1103,8 @@ export class CssRenderer {
         else if (st.kind === 'electric_lamp' && st.built) el.classList.toggle('lamp-lit', Boolean(st.lampOn && st.powered));
         else if (st.kind === 'uv_lamp' && st.built) el.classList.toggle('lamp-uv-lit', Boolean(st.lampOn && st.powered));
         else if ((st.kind === 'auto_drill' || st.kind === 'deep_drill') && st.built) el.classList.toggle('drill-working', Boolean(st.working));
-        else if ((st.kind === 'coal_generator' || st.kind === 'crystal_generator' || st.kind === 'magma_generator') && st.built) el.classList.toggle('gen-running', Boolean(st.running));
+        else if ((st.kind === 'coal_generator' || st.kind === 'crystal_generator' || st.kind === 'magma_generator' || st.kind === 'nuclear_plant') && st.built) el.classList.toggle('gen-running', Boolean(st.running));
+        else if (st.kind === 'wind_turbine' && st.built) el.classList.toggle('wind-spinning', (st.currentOutputEu || 0) > 1.0);
         else if (st.kind === 'storm_shield' && st.built) el.classList.toggle('shield-on', Boolean(st.powered && st.enabled !== false));
         else if (st.kind === 'battery' && st.built) el.classList.toggle('bat-charging', Boolean(st.chargingActive));
         else if (st.kind === 'quantum_beacon' && st.built) { el.classList.toggle('beacon-charging', Boolean(st.powered && !st.beaconReady)); el.classList.toggle('beacon-ready', Boolean(st.beaconReady)); }
@@ -1031,6 +1163,7 @@ export class CssRenderer {
           el.style.height = `${Math.round(36 * mScale)}px`;
           el.firstElementChild.style.transform = `scaleX(${this.getMirrorFlip(key, m.x)})`;
           el.classList.toggle('entity-hit-flash', (m.hitFlashTimer || 0) > 0);
+          el.classList.toggle('monster-anomalous', Boolean(m.isAnomalous));
           el.classList.toggle('entity-selected', Boolean(selectedEntityRef && selectedEntityRef.type === 'monster' && selectedEntityRef.id === m.id));
         });
       }

@@ -121,9 +121,12 @@ export class AtmosphereFX {
     const toxH  = clamp01(Math.max((biomeSample?.toxLevel || 0) / 6.5, (player.toxicity || 0) / 10)) * (inDome ? 0.1 : 1.0);
     const acidH = clamp01(Math.max((biomeSample?.acidLevel || 0) / 6.5, (biomeSample?.acidRain && rainLevel > 0 ? rainLevel * 0.28 : 0), (player.acid || 0) / 10)) * (inDome ? 0.1 : 1.0);
     const radH  = clamp01(Math.max((biomeSample?.radLevel || 0) / 20.0, (player.radiation || 0) / 45)) * (inDome ? 0.2 : 1.0);
-    const coldH = clamp01(Math.max((player.freezing || 0) / 65, (player.cryoBurn || 0) / 55, ambientTemp < -22 ? (-22 - ambientTemp) / 160 : 0)) * indoor;
-    const heatH = clamp01(Math.max((player.overheating || 0) / 65, player.burningTimer > 0 ? 0.48 : 0, ambientTemp > 44 ? (ambientTemp - 44) / 260 : 0)) * indoor;
-    const stormH = stormActive ? 0.42 * indoor : 0;
+    /* ATMO_POLAR_MAGMA_V1 */
+    const polarSt = biomeSample?.polarStorm || 0;
+    const magmaSt = biomeSample?.isLavaSea ? 0.75 : (biomeSample?.magmaIntensity || 0) * 0.65;
+    const coldH = clamp01(Math.max((player.freezing || 0) / 65, (player.cryoBurn || 0) / 55, polarSt * 0.65, ambientTemp < -22 ? (-22 - ambientTemp) / 160 : 0)) * indoor;
+    const heatH = clamp01(Math.max((player.overheating || 0) / 65, player.burningTimer > 0 ? 0.48 : 0, magmaSt, ambientTemp > 44 ? (ambientTemp - 44) / 260 : 0)) * indoor;
+    const stormH = Math.max(stormActive ? 0.42 : 0, polarSt * 0.58) * indoor;
 
     // Доминирующий цвет дебаффа/опасной зоны (смешиваем пропорционально силе)
     const hazList = [
@@ -203,7 +206,7 @@ export class AtmosphereFX {
 
     const { player, time, biomeSample, ambientTemp, skyInfo, windInfo, inDome, inShelter, stormActive } = state;
     const rainLevel = skyInfo?.rainLevel || 0;
-    const windMs = time?.windSpeedMs ?? 0;
+    const windMs = state.effWindMs ?? time?.windSpeedMs ?? 0;
     const windLvl = windInfo?.level ?? 0;
     const windAng = time?.windAngleRad ?? 0;
     const wx = windLvl === 0 ? 0 : Math.cos(windAng);
@@ -252,13 +255,19 @@ export class AtmosphereFX {
     if (radLvl > 1) {
       quotas.push(['rad', Math.round(10 + Math.min(40, radLvl * 1.6))]);
     }
-    if (bId === 'magma_rifts') {
-      quotas.push(['ember', 42 + windLvl * 6]);
-    } else if (bId === 'cryo_crystals' || (bId === 'permafrost' && rainLevel === 0)) {
-      quotas.push(['snow', 26 + windLvl * 14]);
+    /* ATMO_POLAR_PARTICLES_V1 */
+    const polarSt = biomeSample?.polarStorm || 0;
+    if (polarSt > 0.08) {
+      quotas.push(['snow', Math.round((45 + polarSt * 135) * (inDome ? 0.15 : 1))]);
+      quotas.push(['wind_streak', Math.round((20 + polarSt * 45) * (inDome ? 0.15 : 1))]);
+    }
+    if (bId === 'magma_rifts' || bId === 'magma_sea' || (biomeSample?.magmaIntensity || 0) >= 0.42) {
+      quotas.push(['ember', 48 + windLvl * 6]);
+    } else if (polarSt <= 0.08 && (bId === 'cryo_crystals' || bId === 'snow_peaks' || ((bId === 'permafrost' || bId === 'polar_wasteland') && rainLevel === 0))) {
+      quotas.push(['snow', 28 + windLvl * 14]);
     } else if (bId === 'desert' && dustLvl <= 0 && windLvl >= 2) {
       quotas.push(['dust', 16 + windLvl * 14]);
-    } else if (rainLevel === 0 && windLvl >= 3) {
+    } else if (rainLevel === 0 && windLvl >= 3 && polarSt <= 0.08) {
       quotas.push(['wind_streak', 24 + windLvl * 12]);
     }
 

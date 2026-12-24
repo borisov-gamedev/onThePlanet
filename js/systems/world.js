@@ -1,7 +1,21 @@
+// EMERGENT_TERRAIN_V2_NOPONDS_COLLIDERS
 import { REGISTRY, weightedPick } from '../registry.js';
 import { CONFIG, CATALOG, BUSH_SPECIES } from '../config.js';
+import { STRUCTURE_DEFS } from '../data/structures.js';
 
 export { BUSH_SPECIES };
+
+export const CLIFF_THRESHOLDS = [0.24, 0.56, 0.84, 1.12];
+export const CLIFF_HALF_WIDTH_M = 1.65;
+export const STORM_MAX_WIND_MS = 26.0;
+export const ELEVATION_LEVEL_NAMES = {
+  '-1': 'Вода',
+  '0': 'Низина',
+  '1': 'Равнина',
+  '2': 'Плато',
+  '3': 'Высокогорье',
+  '4': 'Снежные пики',
+};
 
 let worldIdSeq = 1;
 let markerIdSeq = 1;
@@ -25,6 +39,7 @@ const randKg = (rng, min, max) => Number((min + rng() * (max - min)).toFixed(2))
 const randInt = (rng, min, max) => min + Math.floor(rng() * (max - min + 1));
 const parseTailNum = (id) => { const m = /_(\d+)$/.exec(String(id || '')); return m ? Number(m[1]) : 0; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
 const smoothstep = (e0, e1, x) => {
   if (Math.abs(e1 - e0) < 1e-6) return x >= e1 ? 1 : 0;
   const t = clamp((x - e0) / (e1 - e0), 0, 1);
@@ -54,201 +69,349 @@ export function fbm2D(x, y, octaves = 2, salt = 0) {
   return sum / Math.max(0.0001, norm);
 }
 
-// ===== ШИРОТНЫЕ СЛОИ (1000 м, ВОЛНИСТОСТЬ ±100 м, ПОДСЛОИ 500 м) =====
-const LAT_BANDS = [
-  { id: 'north_mountains', minY: -Infinity, maxY: -1750 },
-  { id: 'permafrost',      minY: -1750,     maxY: -1250 },
-  { id: 'tundra',          minY: -1250,     maxY: -750  },
-  { id: 'forest',          minY: -750,      maxY: -250  },
-  { id: 'meadow',          minY: -250,      maxY: 250   },
-  { id: 'jungle',          minY: 250,       maxY: 750   },
-  { id: 'desert',          minY: 750,       maxY: 1250  },
-  { id: 'south_mountains', minY: 1250,      maxY: Infinity },
-];
-const LAT_BLEND_HALF_M = 12;
-const NORTH_BARRIER_LAT_Y = -1750;
-const SOUTH_BARRIER_LAT_Y = 1250;
-const STARTER_SAFE_RADIUS_M = 95;
-const LOCAL_CELL_M = 340;
-const SEA_CELL_M = 1050;
-const SEA_BEACH_WIDTH_M = 16;
+// ===== НЕПРЕРЫВНЫЕ ПОЛЯ ВЫСОТЫ, КЛИМАТА И НЕПЕРЕСЕКАЮЩИХСЯ ЛОКАЛЬНЫХ ОЧАГОВ =====
+const STARTER_SAFE_RADIUS_M = 110;
+const BASIN_DEPTH_SCALE = 44.0;
+const ANOM_CELL_M = 460; // строгий буфер >= 36 м между любыми двумя локальными биомами
 
-const HEX_RGB_CACHE = new Map();
-function hexToRgb(hex) {
-  let c = HEX_RGB_CACHE.get(hex);
-  if (c) return c;
-  const h = (hex || '#4b6e3f').replace('#', '');
-  const n = parseInt(h.length === 3 ? h.split('').map(x => x + x).join('') : h, 16) || 0x4b6e3f;
-  c = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  HEX_RGB_CACHE.set(hex, c);
-  return c;
-}
-function getBiomeRgb(biomeId, isMap = false) {
-  const b = REGISTRY.get('biomes', biomeId);
-  return hexToRgb(isMap ? (b?.mapColor || b?.groundColor || '#4b6e3f') : (b?.groundColor || '#4b6e3f'));
+function getSwirledLatY(x, y) {
+  return y + fbm2D(x * 0.0016, y * 0.0016, 2, 17) * 260 + (perlin2D(x * 0.0055 + 7.3, y * 0.0055 - 4.1, 71) - 0.5) * 70;
 }
 
-function getWarpedLatY(x, y) {
-  return y + fbm2D(x * 0.0046, y * 0.0046, 3, 17) * 52 + fbm2D(x * 0.016 + 11.3, y * 0.016 - 7.1, 2, 71) * 10;
+export function rawElevationParts(x, y) {
+  const cont = fbm2D(x * 0.0020, y * 0.0020, 2, 101);
+  const hills = fbm2D(x * 0.0062 + 13.7, y * 0.0062 - 9.2, 2, 211);
+  const rBase = 1 - Math.abs(fbm2D(x * 0.0034 - 5.1, y * 0.0034 + 7.3, 2, 317));
+  const ridge = Math.pow(clamp(rBase, 0, 1), 2.15);
+  // Локальные котловины дают природные озёра среднего размера при h < 0
+  const lakeDip = smoothstep(0.68, 0.90, perlin2D(x * 0.0092 + 5.7, y * 0.0092 - 8.3, 389)) * 0.44;
+
+  let h = 0.39 + cont * 0.62 + hills * 0.25 + ridge * 0.50 - lakeDip;
+
+  // Стартовая долина у (0, 0) с встроенным в рельеф пресным озерцом в ~14 м к юго-востоку
+  const d0 = Math.hypot(x, y);
+  if (d0 < 126) {
+    const t0 = smoothstep(126, 44, d0);
+    h = h * (1 - t0) + 0.37 * t0;
+  }
+  const dPond = Math.hypot(x - 13.5, y - 9.5);
+  if (dPond < 11.5) {
+    const bowl = smoothstep(11.5, 2.2, dPond);
+    h -= bowl * 0.455;
+  }
+  return { h, cont };
 }
 
-function getLatitudeTempOffset(latY) {
+export function rawElevationAt(x, y) { return rawElevationParts(x, y).h; }
+
+export function getElevationLevel(h) {
+  if (h < 0.0) return -1;
+  if (h < CLIFF_THRESHOLDS[0]) return 0;
+  if (h < CLIFF_THRESHOLDS[1]) return 1;
+  if (h < CLIFF_THRESHOLDS[2]) return 2;
+  if (h < CLIFF_THRESHOLDS[3]) return 3;
+  return 4;
+}
+
+function getContinuousLatTemp(latY) {
   if (latY >= 0) {
-    if (latY <= 250) return (latY / 250) * 4;
-    if (latY <= 750) return 4 + ((latY - 250) / 500) * 12;
-    if (latY <= 1250) return 16 + ((latY - 750) / 500) * 20;
-    return 36 + Math.min(20, (latY - 1250) * 0.08);
+    if (latY <= 340) return (latY / 340) * 5;
+    if (latY <= 860) return 5 + ((latY - 340) / 520) * 18;
+    if (latY <= 1220) return 23 + ((latY - 860) / 360) * 32; // на входе в магматический биом ~+55°C
+    return Math.min(785, 55 + (latY - 1220) * 0.24);          // плавно растёт до +800°C (с учётом базовых +15°C)!
   }
-  if (latY >= -250) return (latY / 250) * 3;
-  if (latY >= -750) return -3 + ((latY + 250) / 500) * 10;
-  if (latY >= -1250) return -13 + ((latY + 750) / 500) * 24;
-  if (latY >= -1750) return -37 + ((latY + 1250) / 500) * 88;
-  return -125;
+  if (latY >= -340) return (latY / 340) * 5;
+  if (latY >= -860) return -5 + ((latY + 340) / 520) * 18;
+  if (latY >= -1220) return -23 + ((latY + 860) / 360) * 29;
+  return Math.max(-165, -52 + (latY + 1220) * 0.068);          // на севере не ниже -150°C итоговой температуры!
 }
 
-function getBaseLatWeights(latY) {
-  let idx = LAT_BANDS.length - 1;
-  for (let i = 0; i < LAT_BANDS.length; i++) if (latY < LAT_BANDS[i].maxY) { idx = i; break; }
-  const cur = LAT_BANDS[idx], weights = [];
-  if (idx > 0 && latY - cur.minY < LAT_BLEND_HALF_M) {
-    const t = smoothstep(cur.minY - LAT_BLEND_HALF_M, cur.minY + LAT_BLEND_HALF_M, latY);
-    weights.push({ biomeId: LAT_BANDS[idx - 1].id, weight: 1 - t }, { biomeId: cur.id, weight: t });
-  } else if (idx < LAT_BANDS.length - 1 && cur.maxY - latY < LAT_BLEND_HALF_M) {
-    const t = smoothstep(cur.maxY - LAT_BLEND_HALF_M, cur.maxY + LAT_BLEND_HALF_M, latY);
-    weights.push({ biomeId: cur.id, weight: 1 - t }, { biomeId: LAT_BANDS[idx + 1].id, weight: t });
-  } else {
-    weights.push({ biomeId: cur.id, weight: 1 });
-  }
-  const subFrac = (Number.isFinite(cur.minY) && Number.isFinite(cur.maxY))
-    ? clamp((latY - cur.minY) / Math.max(1, cur.maxY - cur.minY), 0, 1) : 0.5;
-  return { primaryLatId: cur.id, subFrac, weights };
+function mixRgb(c1, c2, t) {
+  const k = clamp(t, 0, 1);
+  return [c1[0] + (c2[0] - c1[0]) * k, c1[1] + (c2[1] - c1[1]) * k, c1[2] + (c2[2] - c1[2]) * k];
 }
 
-const LOCAL_POOLS_BY_LAYER = {
-  permafrost: [{ id: 'cryo_crystals', weight: 42, rMin: 60, rMax: 220 }, { id: 'red_meadow', weight: 28, rMin: 55, rMax: 190 }, { id: 'rocky', weight: 20, rMin: 45, rMax: 150 }],
-  tundra:     [{ id: 'cryo_crystals', weight: 30, rMin: 60, rMax: 200 }, { id: 'rocky', weight: 26, rMin: 48, rMax: 165 }, { id: 'red_meadow', weight: 14, rMin: 50, rMax: 165 }],
-  forest:     [{ id: 'swamp', weight: 26, rMin: 55, rMax: 165 }, { id: 'toxic_forest', weight: 20, rMin: 55, rMax: 185 }, { id: 'rocky', weight: 18, rMin: 45, rMax: 160 }, { id: 'scorched_wasteland', weight: 14, rMin: 55, rMax: 175, southHalfOnly: true }],
-  meadow:     [{ id: 'rocky', weight: 18, rMin: 45, rMax: 130 }],
-  jungle:     [{ id: 'swamp', weight: 24, rMin: 55, rMax: 170 }, { id: 'toxic_forest', weight: 24, rMin: 55, rMax: 190 }, { id: 'acid_swamp', weight: 24, rMin: 55, rMax: 190 }],
-  desert:     [{ id: 'magma_rifts', weight: 30, rMin: 65, rMax: 240 }, { id: 'scorched_wasteland', weight: 26, rMin: 55, rMax: 200 }, { id: 'acid_swamp', weight: 16, rMin: 50, rMax: 165 }, { id: 'rocky', weight: 16, rMin: 48, rMax: 160 }, { id: 'red_meadow', weight: 14, rMin: 55, rMax: 180 }],
-};
+// ===== НЕПЕРЕСЕКАЮЩИЕСЯ ЛОКАЛЬНЫЕ БИОМЫ (1 очаг внутри [0.28..0.72] ячейки 460×460 м) =====
+let cachedAnomSeed = -1;
+const anomCellCache = new Map();
 
-let cachedLocalSeed = -1;
-const localCellCache = new Map();
-const seaCellCache = new Map();
-
-function getSeaBiomeInCell(sx, sy) {
+function getLocalAnomCell(gx, gy) {
   const seed = CONFIG.WORLD_SEED || 1337;
-  if (cachedLocalSeed !== seed) { cachedLocalSeed = seed; localCellCache.clear(); seaCellCache.clear(); }
-  const key = ((sx + 32768) << 16) | ((sy + 32768) & 0xffff);
-  if (seaCellCache.has(key)) return seaCellCache.get(key);
+  if (cachedAnomSeed !== seed) { cachedAnomSeed = seed; anomCellCache.clear(); }
+  const key = ((gx + 32768) << 16) | ((gy + 32768) & 0xffff);
+  if (anomCellCache.has(key)) return anomCellCache.get(key);
 
-  const rng = mulberry32(hashGrid2D(sx, sy, 887));
-  let result = null;
-  if (rng() < 0.72) {
-    // Центр моря строго внутри [0.28..0.72] ячейки 1050×1050 м:
-    // мин. дистанция между центрами = 588 м, макс. радиус с шумом = 208 м -> мин. 172 м суши между любыми морями!
-    const cx = (sx + 0.28 + rng() * 0.44) * SEA_CELL_M;
-    const cy = (sy + 0.28 + rng() * 0.44) * SEA_CELL_M;
-    const latY = getWarpedLatY(cx, cy);
-    if (latY >= -1220 && latY <= 720) {
-      let radius = 95 + rng() * 70;
-      const maxOrig = Math.hypot(cx, cy) - STARTER_SAFE_RADIUS_M - 30;
-      radius = Math.min(radius, maxOrig, (latY - (-1240)) * 0.78, (740 - latY) * 0.78);
-      if (radius >= 85) {
-        result = {
-          uid: `sea_${sx}_${sy}`, biomeId: 'sea',
-          cx: Number(cx.toFixed(1)), cy: Number(cy.toFixed(1)),
-          radius: Number(radius.toFixed(1)),
-          sizePower: Number((0.45 + 0.55 * clamp((radius - 85) / 80, 0, 1)).toFixed(3)),
-          salt: ((sx * 131) ^ (sy * 257)) & 1023,
+  const rng = mulberry32(hashGrid2D(gx, gy, 409));
+  let res = null;
+  if (rng() < 0.68) {
+    const cx = (gx + 0.28 + rng() * 0.44) * ANOM_CELL_M;
+    const cy = (gy + 0.28 + rng() * 0.44) * ANOM_CELL_M;
+    const latY = getSwirledLatY(cx, cy);
+    // Внутри стартовой зоны и в бесконечных полюсах отдельные локальные пятна не спавнятся
+    if (Math.hypot(cx, cy) > STARTER_SAFE_RADIUS_M + 125 && latY > -1180 && latY < 1180) {
+      const baseT = getContinuousLatTemp(latY);
+      const moist = perlin2D(cx * 0.0032 - 23.5, cy * 0.0032 + 31.2, 521);
+      const pool = [];
+      if (baseT < -14) pool.push({ kind: 'cryo_crystals', weight: 38 });
+      if (baseT > 16) pool.push({ kind: 'magma_rifts', weight: 30 });
+      if (baseT > 4 && moist < 0.45) pool.push({ kind: 'scorched_wasteland', weight: 28 });
+      if (baseT > -8 && baseT < 26 && moist > 0.38) pool.push({ kind: 'toxic_forest', weight: 28 });
+      if (baseT > -2 && moist > 0.42) pool.push({ kind: 'acid_swamp', weight: 26 });
+      pool.push({ kind: 'red_meadow', weight: 22 });
+
+      const picked = weightedPick(pool, rng);
+      if (picked) {
+        const radius = Number((54 + rng() * 38).toFixed(1)); // <= 92 м -> с шумом ±15% <= 106 м < 0.24*460 -> гарантия зазора >= 36 м!
+        res = {
+          kind: picked.kind, cx: Number(cx.toFixed(1)), cy: Number(cy.toFixed(1)),
+          radius, salt: ((gx * 73) ^ (gy * 199)) & 1023,
         };
       }
     }
   }
-  seaCellCache.set(key, result);
-  return result;
+  anomCellCache.set(key, res);
+  return res;
 }
 
-function getLocalBiomesInCell(gx, gy) {
-  const seed = CONFIG.WORLD_SEED || 1337;
-  if (cachedLocalSeed !== seed) { cachedLocalSeed = seed; localCellCache.clear(); seaCellCache.clear(); }
-  const key = ((gx + 32768) << 16) | ((gy + 32768) & 0xffff);
-  const hit = localCellCache.get(key);
-  if (hit) return hit;
+function evalLocalAnomalyAt(x, y) {
+  const gx = Math.floor(x / ANOM_CELL_M), gy = Math.floor(y / ANOM_CELL_M);
+  const cell = getLocalAnomCell(gx, gy);
+  if (!cell) return null;
+  const dist = Math.hypot(x - cell.cx, y - cell.cy);
+  if (dist > cell.radius * 1.18) return null;
+  const warp = (perlin2D(x * 0.014 + cell.salt * 0.13, y * 0.014 - cell.salt * 0.11, 193) - 0.5) * 0.28;
+  const effR = cell.radius * (1 + warp);
+  const edgeDist = effR - dist;
+  if (edgeDist <= 0) return null;
+  const blendW = clamp(28 + cell.radius * 0.30, 28, 52);
+  return {
+    kind: cell.kind,
+    weight: smoothstep(0, blendW, edgeDist),
+    centerFrac: clamp(edgeDist / Math.max(1, effR), 0, 1),
+    radius: cell.radius,
+  };
+}
 
-  const rng = mulberry32(hashGrid2D(gx, gy, 409)), list = [];
-  const count = rng() < 0.72 ? 1 : (rng() < 0.48 ? 2 : 0);
-  for (let i = 0; i < count; i++) {
-    const cx = (gx + 0.16 + rng() * 0.68) * LOCAL_CELL_M, cy = (gy + 0.16 + rng() * 0.68) * LOCAL_CELL_M;
-    const latY = getWarpedLatY(cx, cy);
-    if (latY < NORTH_BARRIER_LAT_Y + 55 || latY > SOUTH_BARRIER_LAT_Y - 55) continue;
-    const baseLat = getBaseLatWeights(latY), rawPool = LOCAL_POOLS_BY_LAYER[baseLat.primaryLatId];
-    if (!rawPool?.length || (baseLat.primaryLatId === 'meadow' && rng() > 0.48)) continue;
-    const pool = rawPool.filter(e => (!e.southHalfOnly || baseLat.subFrac >= 0.45) && REGISTRY.has('biomes', e.id));
-    const picked = pool.length ? weightedPick(pool, rng) : null;
-    if (!picked) continue;
-
-    let radius = picked.rMin + (picked.rMax - picked.rMin) * Math.pow(rng(), 1.35);
-    const maxOrig = Math.hypot(cx, cy) - STARTER_SAFE_RADIUS_M - 25;
-    if (maxOrig < 40) continue;
-    radius = Math.min(radius, maxOrig, (latY - (NORTH_BARRIER_LAT_Y + 20)) * 0.85, ((SOUTH_BARRIER_LAT_Y - 20) - latY) * 0.85);
-    if (radius < 38) continue;
-
-    const nearSea = getSeaBiomeInCell(Math.floor(cx / SEA_CELL_M), Math.floor(cy / SEA_CELL_M));
-    if (nearSea && Math.hypot(cx - nearSea.cx, cy - nearSea.cy) < nearSea.radius * 1.28 + radius * 0.6) continue;
-
-    list.push({
-      uid: `lb_${gx}_${gy}_${i}`, biomeId: picked.id, cx: Number(cx.toFixed(1)), cy: Number(cy.toFixed(1)),
-      radius: Number(radius.toFixed(1)), sizePower: Number((0.42 + 0.58 * clamp((radius - 38) / 205, 0, 1)).toFixed(3)),
-      salt: (gx * 73 ^ gy * 199 ^ (i * 53)) & 1023,
-    });
+/* DUAL_EXIT_TAPERED_CLIFFS_V1 */
+function evaluateCliffRaw(x, y, h, blastedCliffs = null) {
+  let bestThr = CLIFF_THRESHOLDS[0], bestIdx = 0, minAbs = Infinity;
+  for (let i = 0; i < CLIFF_THRESHOLDS.length; i++) {
+    const d = Math.abs(h - CLIFF_THRESHOLDS[i]);
+    if (d < minAbs) { minAbs = d; bestThr = CLIFF_THRESHOLDS[i]; bestIdx = i; }
   }
-  localCellCache.set(key, list);
-  return list;
-}
+  const level = getElevationLevel(h);
+  if (minAbs > 0.115) {
+    return {
+      h, level, nearCliff: false, isCliffWall: false, isPass: false, isBlasted: false,
+      distM: 99, halfW: CLIFF_HALF_WIDTH_M, effHalfW: 0, cliffStrength: 0, side: 0,
+      threshold: bestThr, lowLevel: bestIdx, highLevel: bestIdx + 1, gx: 0, gy: 0, gMag: 0,
+    };
+  }
+  const eps = 1.4;
+  const gx = (rawElevationAt(x + eps, y) - rawElevationAt(x - eps, y)) / (2 * eps);
+  const gy = (rawElevationAt(x, y + eps) - rawElevationAt(x, y - eps)) / (2 * eps);
+  const gMag = Math.hypot(gx, gy);
+  const distM = minAbs / Math.max(0.0014, gMag);
 
-function evalLocalBiomeAt(lb, x, y) {
-  const dist = Math.hypot(x - lb.cx, y - lb.cy);
-  if (dist > lb.radius * 1.34) return null;
-  const wFreq = clamp(2.1 / Math.max(80, lb.radius), 0.0045, 0.016);
-  const effR = lb.radius * (1 + fbm2D(x * wFreq + lb.salt * 0.17, y * wFreq - lb.salt * 0.13, 2, 193) * 0.26);
-  const edgeDistM = effR - dist;
-  if (edgeDistM <= 0) return null;
-  const blendW = clamp(12 + lb.radius * 0.045, 12, 28);
-  return { lb, dist, effR, edgeDistM, blendW, weight: smoothstep(0, blendW, edgeDistM), centerFrac: clamp(edgeDistM / Math.max(1, effR), 0, 1) };
-}
+  // Неравномерная естественная толщина скал (2.1..4.2 м)
+  const thickNoise = perlin2D(x * 0.032 + 9.4, y * 0.032 - 6.1, 919);
+  const halfW = 1.15 + thickNoise * 1.10 + bestIdx * 0.14;
 
-function sampleWorldField(x, y) {
-  const latY = getWarpedLatY(x, y), baseLat = getBaseLatWeights(latY);
-  const isBarrier = latY < NORTH_BARRIER_LAT_Y || latY > SOUTH_BARRIER_LAT_Y;
-  let bestLocal = null;
-  if (!isBarrier) {
-    const seaLb = getSeaBiomeInCell(Math.floor(x / SEA_CELL_M), Math.floor(y / SEA_CELL_M));
-    const seaHit = seaLb ? evalLocalBiomeAt(seaLb, x, y) : null;
-    if (seaHit) {
-      bestLocal = seaHit;
-    } else {
-      const gx0 = Math.floor(x / LOCAL_CELL_M), gy0 = Math.floor(y / LOCAL_CELL_M);
-      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-        for (const lb of getLocalBiomesInCell(gx0 + dx, gy0 + dy)) {
-          const hit = evalLocalBiomeAt(lb, x, y);
-          if (hit && (!bestLocal || hit.weight > bestLocal.weight || (hit.weight === bestLocal.weight && hit.centerFrac > bestLocal.centerFrac))) bestLocal = hit;
-        }
-      }
+  // Плавный радиус подрыва скалы
+  let isBlasted = false, blastFade = 1.0;
+  if (blastedCliffs?.length) {
+    for (let i = 0; i < blastedCliffs.length; i++) {
+      const b = blastedCliffs[i];
+      const bd = Math.hypot(x - b.x, y - b.y);
+      if (bd <= b.r) { isBlasted = true; blastFade = 0; break; }
+      if (bd < b.r + 1.4) blastFade = Math.min(blastFade, smoothstep(b.r, b.r + 1.4, bd));
     }
   }
-  const weights = [], locW = bestLocal ? bestLocal.weight : 0, latScale = 1 - locW;
-  for (const bw of baseLat.weights) if (bw.weight * latScale > 0.001) weights.push({ biomeId: bw.biomeId, weight: bw.weight * latScale });
-  if (bestLocal && locW > 0.001) {
-    const ex = weights.find(w => w.biomeId === bestLocal.lb.biomeId);
-    if (ex) ex.weight += locW; else weights.push({ biomeId: bestLocal.lb.biomeId, weight: locW });
+
+  // Математическая гарантия минимум 2 противоположных выходов из ЛЮБОГО замкнутого кольца/холма:
+  // угол градиента θ проходит все 360° вдоль любого кольца, поэтому cos(2*(θ - rot)) достигает +1
+  // ровно в двух противоположных секторах каждого кольца (rot и rot + π), а медленный шум rot задаёт уникальную ориентацию!
+  const gradAng = Math.atan2(gy, gx);
+  const rotNoise = perlin2D(x * 0.0065 + 13.1 + bestIdx * 3.7, y * 0.0065 - 7.7 - bestIdx * 2.3, 619) * Math.PI;
+  const dualAxis = Math.cos(2 * (gradAng - rotNoise)); // +1 на двух противоположных сторонах каждого кольца
+  const dualExitFade = 1 - smoothstep(0.42, 0.74, dualAxis);
+
+  // Дополнительные природные проходы на длинных хребтах + пологие склоны
+  const passNoise = perlin2D(x * 0.022 + 41.3, y * 0.022 - 19.7, 613);
+  const extraPassFade = 1 - smoothstep(0.56, 0.76, passNoise);
+  const slopeFade = smoothstep(0.0034, 0.0064, gMag);
+
+  const cliffStrength = clamp(slopeFade * dualExitFade * extraPassFade * blastFade, 0, 1);
+  const effHalfW = halfW * cliffStrength;
+  const isPass = !isBlasted && cliffStrength < 0.28;
+  const side = h >= bestThr ? 1 : -1;
+  const isCliffWall = !isPass && !isBlasted && distM <= effHalfW;
+
+  return {
+    h, level, nearCliff: distM <= halfW + 1.5, isCliffWall, isPass, isBlasted,
+    distM, halfW, effHalfW, cliffStrength, side, threshold: bestThr, lowLevel: bestIdx, highLevel: bestIdx + 1,
+    gx, gy, gMag,
+  };
+}
+function sampleWorldField(x, y, blastedCliffs = null) {
+  const latY = getSwirledLatY(x, y);
+  const { h, cont } = rawElevationParts(x, y);
+  const level = getElevationLevel(h);
+
+  // Плавный высотный градиент температуры (без резкого ступенчатого скачка!)
+  const elevTempDelta = h < 0.24 ? lerp(3.0, 0, smoothstep(0, 0.24, h)) : -smoothstep(0.36, 1.38, h) * 30.0;
+  const climNoise = (perlin2D(x * 0.0024 + 19.1, y * 0.0024 - 11.4, 419) - 0.5) * 24;
+  let baseTemp = getContinuousLatTemp(latY) + climNoise + elevTempDelta;
+
+  const d0 = Math.hypot(x, y);
+  if (d0 < 120) {
+    const t0 = smoothstep(120, 48, d0);
+    baseTemp = baseTemp * (1 - t0);
   }
-  let primaryId = baseLat.primaryLatId, maxW = -1;
-  for (const w of weights) if (w.weight > maxW) { maxW = w.weight; primaryId = w.biomeId; }
-  const seaDepthM = (bestLocal?.lb.biomeId === 'sea') ? Math.max(0, bestLocal.edgeDistM - SEA_BEACH_WIDTH_M) : 0;
-  const magmaCoreFrac = (bestLocal?.lb.biomeId === 'magma_rifts') ? clamp((bestLocal.centerFrac - 0.35) / 0.65, 0, 1) * bestLocal.lb.sizePower : 0;
-  return { latY, isBarrier, primaryId, primaryLatId: baseLat.primaryLatId, subFrac: baseLat.subFrac, weights, bestLocal, seaDepthM, magmaCoreFrac };
+
+  // Плавная влажность (0..1)
+  let moisture = perlin2D(x * 0.0030 - 23.5, y * 0.0030 + 31.2, 521);
+  moisture += smoothstep(0.28, 0.0, h) * 0.24;
+  moisture -= smoothstep(0.75, 1.25, h) * 0.18;
+  moisture -= smoothstep(24, 52, baseTemp) * 0.55;
+  moisture -= smoothstep(-32, -85, baseTemp) * 0.45;
+  moisture = clamp(moisture, 0, 1);
+
+  // Бесконечные северная полярная пустошь и южный магматический биом + рост минимального ветра
+  const northPoleFrac = smoothstep(-1180, -2550, latY);
+  const southMagmaFrac = smoothstep(1180, 2650, latY);
+  const highElevWind = smoothstep(0.68, 1.35, h);
+  const minWindFrac = clamp(Math.max(northPoleFrac, southMagmaFrac, highElevWind * 0.58), 0, 1);
+  const minWindMs = Number((minWindFrac * STORM_MAX_WIND_MS).toFixed(1));
+  const polarStorm = Number(clamp(Math.max(northPoleFrac, highElevWind * smoothstep(-12, -36, baseTemp) * 0.72), 0, 1).toFixed(2));
+  const southStorm = Number(southMagmaFrac.toFixed(2));
+
+  // Непересекающиеся локальные образования (очаги с гарантированным зазором >= 36 м)
+  const anom = evalLocalAnomalyAt(x, y);
+  let toxLevel = 0, acidLevel = 0, acidRain = false, dustLevel = 0, radLevel = 0;
+  let cryoIntensity = northPoleFrac * 0.55;
+  let magmaIntensity = southMagmaFrac > 0.01 ? clamp(0.45 + southMagmaFrac * 0.55, 0, 1) * smoothstep(1120, 1260, latY) : 0;
+  let anomCenterFrac = Math.max(northPoleFrac, southMagmaFrac);
+
+  if (anom) {
+    const w = anom.weight;
+    anomCenterFrac = Math.max(anomCenterFrac, anom.centerFrac);
+    if (anom.kind === 'toxic_forest') toxLevel = Number((w * (1.2 + anom.centerFrac * 6.8)).toFixed(2));
+    else if (anom.kind === 'acid_swamp') { acidLevel = Number((w * (1.2 + anom.centerFrac * 6.8)).toFixed(2)); acidRain = w > 0.30; }
+    else if (anom.kind === 'scorched_wasteland') dustLevel = Number((w * (1.2 + anom.centerFrac * 8.8)).toFixed(2));
+    else if (anom.kind === 'red_meadow') radLevel = Number((w * (2.0 + anom.centerFrac * 23.0)).toFixed(2));
+    else if (anom.kind === 'cryo_crystals') cryoIntensity = Math.max(cryoIntensity, w * (0.45 + anom.centerFrac * 0.55));
+    else if (anom.kind === 'magma_rifts') magmaIntensity = Math.max(magmaIntensity, w * (0.45 + anom.centerFrac * 0.55));
+  }
+
+  // Температура с учётом аномалий и точных капов (-150°C на севере, +800°C на юге)
+  let tempOffset = baseTemp;
+  if (cryoIntensity > 0.05) tempOffset -= cryoIntensity * 65;
+  if (magmaIntensity > 0.05 && latY < 1220) tempOffset += magmaIntensity * 48;
+  tempOffset = clamp(tempOffset, -165, 785);
+
+  // ВСЕ водоёмы только при h < 0! Огромные (континентальная впадина) = Море, компактные = Озеро; в магме = Лавовые лужи
+  const basinDepthM = h < 0 ? Number((-h * BASIN_DEPTH_SCALE).toFixed(2)) : 0;
+  const isLavaSea = h < 0 && (magmaIntensity >= 0.42 || latY >= 1220 || tempOffset >= 52);
+  const seaDepthM = (h < 0 && !isLavaSea) ? basinDepthM : 0;
+  const isHugeSea = seaDepthM > 0 && (cont < -0.26 || h < -0.22);
+  const waterQuality = isLavaSea ? 'lava'
+    : acidLevel >= 1.4 ? 'acid'
+    : toxLevel >= 1.4 ? 'toxic'
+    : radLevel >= 3.0 ? 'radioactive'
+    : isHugeSea ? 'salty' : 'dirty';
+
+  // Эмерджентный биом
+  let primaryId = 'meadow';
+  if (isLavaSea) primaryId = 'magma_rifts';
+  else if (seaDepthM > 0) primaryId = isHugeSea ? 'sea' : 'meadow';
+  else if (magmaIntensity >= 0.44 || latY >= 1240) primaryId = 'magma_rifts';
+  else if (northPoleFrac >= 0.35 || tempOffset <= -56) primaryId = 'polar_wasteland';
+  else if (cryoIntensity >= 0.44) primaryId = 'cryo_crystals';
+  else if (radLevel >= 3.5) primaryId = 'red_meadow';
+  else if (acidLevel >= 2.2) primaryId = 'acid_swamp';
+  else if (toxLevel >= 2.2) primaryId = 'toxic_forest';
+  else if (dustLevel >= 2.6) primaryId = 'scorched_wasteland';
+  else if (level >= 4 && tempOffset <= -6) primaryId = 'snow_peaks';
+  else if (tempOffset <= -28) primaryId = 'permafrost';
+  else if (tempOffset <= -11) primaryId = 'tundra';
+  else if (level >= 3) primaryId = 'highlands';
+  else if (tempOffset >= 19 && moisture < 0.38) primaryId = 'desert';
+  else if (tempOffset >= 11 && moisture >= 0.54) primaryId = 'jungle';
+  else if (level === 0 && moisture >= 0.58 && tempOffset > -5) primaryId = 'swamp';
+  else if (level === 2 && moisture < 0.44) primaryId = 'rocky';
+  else if (moisture >= 0.48 && tempOffset < 14) primaryId = 'forest';
+  else primaryId = 'meadow';
+
+  // Плавный цвет грунта + разнообразие обычной земли (трава, песок, земля, камень)
+  const coldT = smoothstep(-5, -36, tempOffset);
+  const hotT = smoothstep(9, 34, tempOffset);
+  const nGrassVar = perlin2D(x * 0.022 + 3.1, y * 0.022 - 4.7, 631);
+  const nSoil = perlin2D(x * 0.026 - 14.2, y * 0.026 + 8.9, 653);
+  const nSand = perlin2D(x * 0.021 + 27.4, y * 0.021 + 12.1, 677);
+  const nStone = perlin2D(x * 0.028 - 9.3, y * 0.028 - 22.5, 691);
+
+  const cLushGrass = mixRgb([88, 126, 58], [52, 92, 48], nGrassVar);
+  const cDryGrass  = mixRgb([124, 134, 72], [102, 114, 62], nGrassVar);
+  let rgb = mixRgb(cDryGrass, cLushGrass, smoothstep(0.24, 0.76, moisture));
+
+  // Разнообразие обычной земли: проплешины земли, песчаные полянки и выходы камня
+  const soilPatch = smoothstep(0.58, 0.80, nSoil) * (1 - coldT * 0.75) * (1 - hotT * 0.5);
+  const sandPatch = smoothstep(0.62, 0.84, nSand) * smoothstep(0.75, 0.20, moisture) * (1 - coldT * 0.8);
+  const stonePatch = smoothstep(0.64, 0.86, nStone) * (0.45 + smoothstep(0.35, 1.0, h) * 0.55);
+  if (soilPatch > 0.01) rgb = mixRgb(rgb, [106, 86, 62], soilPatch * 0.65);
+  if (sandPatch > 0.01) rgb = mixRgb(rgb, [186, 164, 114], sandPatch * 0.62);
+  if (stonePatch > 0.01) rgb = mixRgb(rgb, [118, 122, 126], stonePatch * 0.58);
+
+  if (h < 0.24 && moisture > 0.50) {
+    rgb = mixRgb(rgb, [64, 82, 52], smoothstep(0.24, 0.04, h) * smoothstep(0.50, 0.84, moisture) * 0.68);
+  }
+  if (hotT > 0.01) {
+    const warmCol = mixRgb([210, 174, 110], [42, 102, 56], smoothstep(0.24, 0.72, moisture));
+    rgb = mixRgb(rgb, warmCol, hotT);
+  }
+  if (coldT > 0.01) {
+    const iceCol = mixRgb([184, 210, 228], [218, 236, 248], smoothstep(-36, -85, tempOffset));
+    rgb = mixRgb(rgb, iceCol, coldT);
+  }
+
+  // ПЛАВНАЯ высотная тонировка по непрерывному h (никаких резких цветовых ступенек на перевалах!)
+  const rockElevK = smoothstep(0.50, 1.05, h);
+  if (rockElevK > 0.01) rgb = mixRgb(rgb, [120, 128, 136], rockElevK * 0.48);
+  const peakSnowK = smoothstep(0.98, 1.24, h);
+  if (peakSnowK > 0.01) rgb = mixRgb(rgb, tempOffset < 6 ? [226, 238, 248] : [132, 120, 112], peakSnowK * 0.76);
+
+  // Песчаная береговая кромка у обычных озёр и морей
+  if (h >= 0 && h < 0.045 && !isLavaSea && tempOffset > -14 && magmaIntensity < 0.35) {
+    rgb = mixRgb(rgb, [198, 178, 128], smoothstep(0.045, 0.0, h) * 0.72);
+  }
+
+  // Плавное наложение локальных аномалий
+  if (toxLevel > 0.05) rgb = mixRgb(rgb, [76, 56, 94], clamp(toxLevel / 6.5, 0, 1) * 0.78);
+  if (acidLevel > 0.05) rgb = mixRgb(rgb, [86, 108, 32], clamp(acidLevel / 6.5, 0, 1) * 0.80);
+  if (dustLevel > 0.05) rgb = mixRgb(rgb, [84, 72, 64], clamp(dustLevel / 8.0, 0, 1) * 0.74);
+  if (radLevel > 0.05) rgb = mixRgb(rgb, [148, 92, 38], clamp(radLevel / 18.0, 0, 1) * 0.80);
+  if (cryoIntensity > 0.05) rgb = mixRgb(rgb, [94, 168, 212], clamp(cryoIntensity, 0, 1) * 0.78);
+  if (magmaIntensity > 0.05) rgb = mixRgb(rgb, [72, 54, 56], clamp(magmaIntensity, 0, 1) * 0.86);
+
+  const cliff = evaluateCliffRaw(x, y, h, blastedCliffs);
+  const seaUid = seaDepthM > 0 ? `basin_${Math.floor(x / 180)}_${Math.floor(y / 180)}` : null;
+
+  return {
+    latY, h, cont, level, cliff, primaryId,
+    rgb: [Math.round(clamp(rgb[0], 0, 255)), Math.round(clamp(rgb[1], 0, 255)), Math.round(clamp(rgb[2], 0, 255))],
+    baseTemp: Number(baseTemp.toFixed(1)),
+    tempOffset: Number(tempOffset.toFixed(1)),
+    moisture: Number(moisture.toFixed(2)),
+    toxLevel, acidLevel, acidRain, dustLevel, radLevel,
+    cryoIntensity: Number(cryoIntensity.toFixed(2)),
+    magmaIntensity: Number(magmaIntensity.toFixed(2)),
+    polarStorm, southStorm, minWindMs,
+    basinDepthM, seaDepthM, isHugeSea, isLavaSea, waterQuality, seaUid,
+    magmaCoreFrac: magmaIntensity,
+    depth: Number(anomCenterFrac.toFixed(2)),
+    sizePower: Number(clamp(0.65 + anomCenterFrac * 0.75 + Math.max(0, level - 1) * 0.14, 0.65, 1.55).toFixed(2)),
+  };
 }
 
 function rollYieldRanges(ranges, rng = Math.random) {
@@ -256,49 +419,6 @@ function rollYieldRanges(ranges, rng = Math.random) {
   if (!ranges) return out;
   for (const [id, r] of Object.entries(ranges)) out[id] = Array.isArray(r) ? randKg(rng, r[0], r[1]) : Number(r);
   return out;
-}
-
-// ===== ГЛАДКИЕ БЕРЕГА ОЗЁР (CATMULL-ROM) + RAY-CASTING =====
-function generateSmoothPondPolygon(rng, avgRadius) {
-  const ctrlCount = 9 + Math.floor(rng() * 5), aspect = 0.68 + rng() * 0.52, rot = rng() * Math.PI * 2;
-  const cosR = Math.cos(rot), sinR = Math.sin(rot), ctrl = [];
-  for (let i = 0; i < ctrlCount; i++) {
-    const a = (i / ctrlCount) * Math.PI * 2 + (rng() - 0.5) * 0.22, rad = avgRadius * (0.72 + rng() * 0.46);
-    const lx = Math.cos(a) * rad, ly = Math.sin(a) * rad * aspect;
-    ctrl.push({ x: lx * cosR - ly * sinR, y: lx * sinR + ly * cosR });
-  }
-  const sub = 5, poly = []; let maxR = 1.8;
-  for (let i = 0; i < ctrlCount; i++) {
-    const p0 = ctrl[(i - 1 + ctrlCount) % ctrlCount], p1 = ctrl[i], p2 = ctrl[(i + 1) % ctrlCount], p3 = ctrl[(i + 2) % ctrlCount];
-    for (let s = 0; s < sub; s++) {
-      const t = s / sub, t2 = t * t, t3 = t2 * t;
-      const x = 0.5 * (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
-      const y = 0.5 * (2 * p1.y + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
-      poly.push({ x: Number(x.toFixed(3)), y: Number(y.toFixed(3)) });
-      maxR = Math.max(maxR, Math.hypot(x, y));
-    }
-  }
-  return { polygon: poly, radius: Number(maxR.toFixed(2)) };
-}
-
-function analyzePointInPond(px, py, pond) {
-  const lx = px - pond.x, ly = py - pond.y, poly = pond.polygon;
-  if (!poly || poly.length < 3) {
-    const len = Math.hypot(lx, ly) || 1, sd = pond.radius - len;
-    return { inside: sd > 0, signedDist: sd, depthM: Math.max(0, sd), outNx: lx / len, outNy: ly / len };
-  }
-  let inside = false, bestD2 = Infinity, nearX = 0, nearY = 0;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const xi = poly[i].x, yi = poly[i].y, xj = poly[j].x, yj = poly[j].y;
-    if (((yi > ly) !== (yj > ly)) && (lx < ((xj - xi) * (ly - yi)) / ((yj - yi) || 1e-9) + xi)) inside = !inside;
-    const ex = xj - xi, ey = yj - yi, t = clamp(((lx - xi) * ex + (ly - yi) * ey) / (ex * ex + ey * ey || 1e-9), 0, 1);
-    const cx = xi + ex * t, cy = yi + ey * t, d2 = (lx - cx) * (lx - cx) + (ly - cy) * (ly - cy);
-    if (d2 < bestD2) { bestD2 = d2; nearX = cx; nearY = cy; }
-  }
-  const dist = Math.sqrt(bestD2);
-  let outNx = 0, outNy = -1;
-  if (dist > 1e-5) { outNx = (inside ? nearX - lx : lx - nearX) / dist; outNy = (inside ? nearY - ly : ly - nearY) / dist; }
-  return { inside, signedDist: inside ? dist : -dist, depthM: inside ? dist : 0, outNx, outNy };
 }
 
 function sumYieldValues(yields) {
@@ -321,6 +441,9 @@ export function computeCropGrowthFactor(localTemp, localLight, hourOfDay, spec =
   return { rate: (stopHigh - localTemp) / Math.max(1, stopHigh - optMax), freezingToDeath: false, reason: 'Замедлен (жарко)' };
 }
 
+const SOLID_NODE_KINDS = new Set(['tree', 'thick_tree', 'dead_tree', 'charcoal_log', 'boulder', 'vein', 'cactus']);
+const PASSABLE_STRUCT_KINDS = new Set(['dome', 'composite_dome', 'wood_canopy', 'sleeping_bag', 'campfire']);
+
 export class World {
   constructor() { this._timeRef = null; this.reset(); }
 
@@ -328,11 +451,13 @@ export class World {
     this.chunks = new Map();
     this.ponds = [];
     this.seaPonds = new Map();
+    this.blastedCliffs = [];
     this.lootDrops = [];
     this.plantedBushes = [];
     this.mapMarkers = [];
     this.fogCells = new Set();
     this.fogRevealedRects = [];
+    this.fogRevealedCircles = [];
     this._lastFogX = 1e9; this._lastFogY = 1e9;
     this._treeCheckAccumMin = 0;
   }
@@ -350,7 +475,14 @@ export class World {
   chunkKey(cx, cy) { return `${cx},${cy}`; }
   fogCellKey(fx, fy) { return `${fx},${fy}`; }
 
+  revealFogCircle(x, y, radiusM) {
+    const r = Math.max(10, Math.min(20000, Number(radiusM) || 100));
+    this.fogRevealedCircles = (this.fogRevealedCircles || []).filter(c => Math.hypot(c.x - x, c.y - y) + c.r > r);
+    this.fogRevealedCircles.push({ x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), r: Math.round(r) });
+  }
+
   revealFogAround(x, y, radiusM = CONFIG.FOG_REVEAL_RADIUS_M || 22, force = false) {
+    if (radiusM > 140) { this.revealFogCircle(x, y, radiusM); return true; }
     if (!force && Math.hypot(x - this._lastFogX, y - this._lastFogY) < 2.2) return false;
     this._lastFogX = x; this._lastFogY = y;
     const cellM = CONFIG.FOG_CELL_M || 8, rC = Math.ceil(radiusM / cellM);
@@ -365,9 +497,7 @@ export class World {
     return added;
   }
 
-  getWorldBounds() {
-    return { minY: NORTH_BARRIER_LAT_Y, maxY: SOUTH_BARRIER_LAT_Y, heightM: SOUTH_BARRIER_LAT_Y - NORTH_BARRIER_LAT_Y };
-  }
+  getWorldBounds() { return { minY: -2600, maxY: 2600, heightM: 5200 }; }
 
   revealFogRect(minX, minY, maxX, maxY) {
     this.fogRevealedRects.push({
@@ -377,7 +507,12 @@ export class World {
   }
 
   isFogRevealed(wx, wy) {
-    for (let i = 0; i < this.fogRevealedRects.length; i++) {
+    for (let i = 0; i < (this.fogRevealedCircles || []).length; i++) {
+      const c = this.fogRevealedCircles[i];
+      const dx = wx - c.x, dy = wy - c.y;
+      if (dx * dx + dy * dy <= c.r * c.r) return true;
+    }
+    for (let i = 0; i < (this.fogRevealedRects || []).length; i++) {
       const r = this.fogRevealedRects[i];
       if (wx >= r.minX && wx <= r.maxX && wy >= r.minY && wy <= r.maxY) return true;
     }
@@ -393,83 +528,151 @@ export class World {
     }
   }
 
-  isMountainBarrierAt(x, y, padM = 0) {
-    const latY = getWarpedLatY(x, y);
-    if (latY < NORTH_BARRIER_LAT_Y + padM || latY > SOUTH_BARRIER_LAT_Y - padM) return true;
-    if (padM > 0) {
-      for (const [dx, dy] of [[padM, 0], [-padM, 0], [0, padM], [0, -padM]]) {
-        const ly = getWarpedLatY(x + dx, y + dy);
-        if (ly < NORTH_BARRIER_LAT_Y || ly > SOUTH_BARRIER_LAT_Y) return true;
-      }
+  // ===== ВЫСОТЫ, СКАЛЫ, ПОДРЫВ И КОЛЛАЙДЕРЫ ОБЪЕКТОВ =====
+  getElevationAt(x, y) {
+    return evaluateCliffRaw(x, y, rawElevationAt(x, y), this.blastedCliffs);
+  }
+
+  isCliffBlasted(x, y) {
+    for (let i = 0; i < (this.blastedCliffs || []).length; i++) {
+      const b = this.blastedCliffs[i];
+      if (Math.hypot(x - b.x, y - b.y) <= b.r) return true;
     }
     return false;
   }
 
-  constrainMovementByMountains(oldX, oldY, newX, newY) {
-    let rx = newX, ry = newY, hitBarrier = false;
-    for (let iter = 0; iter < 3; iter++) {
-      const latY = getWarpedLatY(rx, ry);
-      if (latY < NORTH_BARRIER_LAT_Y || latY > SOUTH_BARRIER_LAT_Y) {
-        hitBarrier = true;
-        const eps = 0.8;
-        const gx = (getWarpedLatY(rx + eps, ry) - getWarpedLatY(rx - eps, ry)) / (2 * eps);
-        const gy = (getWarpedLatY(rx, ry + eps) - getWarpedLatY(rx, ry - eps)) / (2 * eps);
-        const target = latY < NORTH_BARRIER_LAT_Y ? NORTH_BARRIER_LAT_Y + 0.15 : SOUTH_BARRIER_LAT_Y - 0.15;
-        const push = (target - latY) / (gx * gx + gy * gy || 1);
-        rx += gx * push; ry += gy * push;
-      } else break;
-    }
-    if (this.isMountainBarrierAt(rx, ry) && !this.isMountainBarrierAt(oldX, oldY)) return { x: oldX, y: oldY, hitBarrier: true };
-    return { x: rx, y: ry, hitBarrier };
+  blastCliffAt(x, y, radiusM = 5.0) {
+    const info = this.getElevationAt(x, y);
+    if (!info.nearCliff && !info.isCliffWall) return { ok: false, error: 'Наведите на скалу (границу перепада высот)!' };
+    if (info.isPass || info.isBlasted) return { ok: false, error: 'Здесь уже есть склон / проход!' };
+    this.blastedCliffs = this.blastedCliffs || [];
+    this.blastedCliffs.push({ x: Number(x.toFixed(2)), y: Number(y.toFixed(2)), r: radiusM });
+    return { ok: true, x, y, radiusM };
   }
 
-  getBiomeBlendAt(x, y, forMap = false) {
-    const f = sampleWorldField(x, y);
-    let r = 0, g = 0, b = 0, wSum = 0;
-    for (const e of f.weights) { const rgb = getBiomeRgb(e.biomeId, forMap); r += rgb[0] * e.weight; g += rgb[1] * e.weight; b += rgb[2] * e.weight; wSum += e.weight; }
-    if (wSum > 0.001) { r /= wSum; g /= wSum; b /= wSum; } else { [r, g, b] = getBiomeRgb('meadow', forMap); }
-    if (!f.bestLocal && !f.isBarrier) {
-      if (f.primaryLatId === 'permafrost') { const s = (1 - f.subFrac) * 18; r = clamp(r + s, 0, 255); g = clamp(g + s, 0, 255); b = clamp(b + s + 4, 0, 255); }
-      else if (f.primaryLatId === 'desert') { const s = f.subFrac * 16; r = clamp(r + s, 0, 255); g = clamp(g + s * 0.4, 0, 255); b = clamp(b - s * 0.6, 0, 255); }
+  constrainMovementByCliffs(oldX, oldY, newX, newY) {
+    const oldE = this.getElevationAt(oldX, oldY);
+    const newE = this.getElevationAt(newX, newY);
+    const midE = this.getElevationAt((oldX + newX) * 0.5, (oldY + newY) * 0.5);
+
+    const oldDry = oldE.level >= 0, newDry = newE.level >= 0;
+    const levelChanged = oldDry && newDry && oldE.level !== newE.level;
+    const hitNewWall = newE.isCliffWall || (levelChanged && !newE.isPass && !newE.isBlasted && !midE.isPass && !midE.isBlasted);
+
+    if (!hitNewWall) return { x: newX, y: newY, hitCliff: false };
+    if (oldE.isCliffWall && newE.isCliffWall && newE.distM > oldE.distM) return { x: newX, y: newY, hitCliff: false };
+
+    const ref = newE.gMag > 0.0005 ? newE : (oldE.gMag > 0.0005 ? oldE : midE);
+    if (ref.gMag > 0.0005) {
+      const nx = ref.gx / ref.gMag, ny = ref.gy / ref.gMag;
+      const tx = -ny, ty = nx;
+      const dx = newX - oldX, dy = newY - oldY;
+      const proj = dx * tx + dy * ty;
+      const sx = oldX + tx * proj, sy = oldY + ty * proj;
+      const sE = this.getElevationAt(sx, sy);
+      const sSameLvl = !(oldDry && sE.level >= 0 && sE.level !== oldE.level && !sE.isPass && !sE.isBlasted);
+      if (!sE.isCliffWall && sSameLvl) return { x: sx, y: sy, hitCliff: true };
     }
-    const barrierDepth = f.isBarrier ? (f.latY < NORTH_BARRIER_LAT_Y ? NORTH_BARRIER_LAT_Y - f.latY : f.latY - SOUTH_BARRIER_LAT_Y) : 0;
-    const barrierFrac = f.isBarrier ? smoothstep(0, 18, barrierDepth) : 0;
+    return { x: oldX, y: oldY, hitCliff: true };
+  }
+
+  getNodeColliderRadius(node) {
+    if (!node || !SOLID_NODE_KINDS.has(node.kind)) return 0;
+    if (typeof node.colRadius === 'number') return node.colRadius;
+    if (node.kind === 'thick_tree') return node.trunkRadius || 0.34;
+    return Number(((node.radius || 0.7) * 0.5).toFixed(2));
+  }
+
+  constrainMovementByObjects(oldX, oldY, newX, newY, structures = null, actorRadius = 0.24, opts = {}) {
+    let rx = newX, ry = newY, hitObj = false;
+    const ignoreStructId = opts.ignoreStructId || null;
+
+    const pushFromCircle = (cx, cy, colR) => {
+      if (colR <= 0.02) return;
+      const minDist = colR + actorRadius;
+      const dx = rx - cx, dy = ry - cy, dist = Math.hypot(dx, dy);
+      if (dist >= minDist) return;
+      // Если уже внутри коллайдера и движемся наружу — не запираем
+      const oldDist = Math.hypot(oldX - cx, oldY - cy);
+      if (oldDist < minDist - 0.04 && dist > oldDist) return;
+      hitObj = true;
+      if (dist > 0.0005) {
+        rx = cx + (dx / dist) * minDist;
+        ry = cy + (dy / dist) * minDist;
+      } else {
+        const odx = oldX - cx, ody = oldY - cy, od = Math.hypot(odx, ody) || 1;
+        rx = cx + (odx / od) * minDist;
+        ry = cy + (ody / od) * minDist;
+      }
+    };
+
+    const nearNodes = this.getVisibleNodes(rx, ry, 4.5, 4.5);
+    for (let iter = 0; iter < 2; iter++) {
+      for (let i = 0; i < nearNodes.length; i++) {
+        const n = nearNodes[i];
+        const cr = this.getNodeColliderRadius(n);
+        if (cr > 0) pushFromCircle(n.x, n.y, cr);
+      }
+      if (structures?.structures) {
+        for (let i = 0; i < structures.structures.length; i++) {
+          const s = structures.structures[i];
+          if (!s.built || s.id === ignoreStructId || PASSABLE_STRUCT_KINDS.has(s.kind)) continue;
+          if (Math.abs(s.x - rx) > s.radius + 2.5 || Math.abs(s.y - ry) > s.radius + 2.5) continue;
+          const def = STRUCTURE_DEFS[s.kind];
+          if (def?.isShelter && opts.allowShelters) continue;
+          pushFromCircle(s.x, s.y, Math.max(0.22, (s.radius || 0.7) * 0.5));
+        }
+      }
+    }
+    return { x: rx, y: ry, hitObj };
+  }
+
+  isMountainBarrierAt() { return false; }
+  constrainMovementByMountains(_oldX, _oldY, newX, newY) { return { x: newX, y: newY, hitBarrier: false }; }
+
+  // ===== БИОМЫ И ПОЛЯ СРЕДЫ =====
+  getBiomeBlendAt(x, y, _forMap = false) {
+    const f = sampleWorldField(x, y, this.blastedCliffs);
     return {
-      primaryId: f.primaryId, weights: f.weights, rgb: [Math.round(r), Math.round(g), Math.round(b)],
-      isBarrier: f.isBarrier, barrierFrac, latY: f.latY, seaDepthM: f.seaDepthM,
-      seaEdgeDistM: (f.bestLocal?.lb.biomeId === 'sea') ? f.bestLocal.edgeDistM : 0,
-      seaUid: f.bestLocal?.lb.biomeId === 'sea' ? f.bestLocal.lb.uid : null,
-      magmaCoreFrac: f.magmaCoreFrac, depth: f.bestLocal ? f.bestLocal.centerFrac : 0.5,
-      sizePower: f.bestLocal ? f.bestLocal.lb.sizePower : 0.5, subFrac: f.subFrac,
+      primaryId: f.primaryId, rgb: f.rgb, isBarrier: false, barrierFrac: 0,
+      latY: f.latY, h: f.h, level: f.level, cliff: f.cliff,
+      seaDepthM: f.seaDepthM, isHugeSea: f.isHugeSea, isLavaSea: f.isLavaSea,
+      basinDepthM: f.basinDepthM, waterQuality: f.waterQuality,
+      seaEdgeDistM: f.seaDepthM > 0 ? 16 + f.seaDepthM : (f.h >= 0 && f.h < 0.05 ? 16 - f.h * BASIN_DEPTH_SCALE : 0),
+      seaUid: f.seaUid, magmaCoreFrac: f.magmaCoreFrac, polarStorm: f.polarStorm,
+      southStorm: f.southStorm, minWindMs: f.minWindMs, depth: f.depth, sizePower: f.sizePower,
     };
   }
 
-  getBiomeIdAt(cx, cy) { const s = CONFIG.CHUNK_SIZE_M; return sampleWorldField((cx + 0.5) * s, (cy + 0.5) * s).primaryId; }
+  getBiomeIdAt(cx, cy) {
+    const s = CONFIG.CHUNK_SIZE_M;
+    return sampleWorldField((cx + 0.5) * s, (cy + 0.5) * s, this.blastedCliffs).primaryId;
+  }
 
   getBiomeSampleAt(x, y, hourOfDay = 12) {
-    const f = sampleWorldField(x, y);
-    const biome = REGISTRY.get('biomes', f.primaryId) || REGISTRY.list('biomes')[0] || { id: 'meadow', name: 'Поляна', tempOffset: 0 };
-    let tempOffset = getLatitudeTempOffset(f.latY), dustLevel = 0, toxLevel = 0, acidLevel = 0, radLevel = 0, acidRain = false, depth = 0.5, sizePower = 0.5;
-    if (f.bestLocal) {
-      const lb = f.bestLocal.lb, locB = REGISTRY.get('biomes', lb.biomeId), hz = locB?.hazards || {}, w = f.bestLocal.weight;
-      depth = f.bestLocal.centerFrac; sizePower = lb.sizePower;
-      const effD = clamp(depth * sizePower, 0, 1);
-      if (lb.biomeId === 'cryo_crystals') tempOffset -= (25 + Math.pow(depth, 1.35) * 195 * sizePower) * w;
-      else if (lb.biomeId === 'magma_rifts') tempOffset += (26 + depth * 52 * sizePower) * w;
-      else if (lb.biomeId === 'sea') tempOffset -= 2.5 * w;
-      else if (locB?.tempOffset && !hz.magmaTempRange && !hz.cryoTempRange) tempOffset += (locB.tempOffset * 0.25) * w;
-      const lerpH = (r) => (Array.isArray(r) ? Number(((r[0] + (r[1] - r[0]) * effD) * w).toFixed(2)) : 0);
-      dustLevel = lerpH(hz.dustRange); toxLevel = lerpH(hz.toxRange); acidLevel = lerpH(hz.acidRange); radLevel = lerpH(hz.radRange);
-      acidRain = Boolean(hz.acidRain && w > 0.35);
-    }
+    const f = sampleWorldField(x, y, this.blastedCliffs);
+    const biome = REGISTRY.get('biomes', f.primaryId) || REGISTRY.get('biomes', 'meadow') || { id: 'meadow', name: 'Поляна', tempOffset: 0 };
+    let tempOffset = f.tempOffset;
     const baseTempOffset = tempOffset;
     if (biome.tempDayExtra) tempOffset += biome.tempDayExtra * Math.max(0, Math.sin(((hourOfDay - 6) / 24) * Math.PI * 2));
     if (biome.tempSwing) tempOffset += Math.sin(((hourOfDay - 9) / 24) * Math.PI * 2) * (biome.tempSwing * 0.5);
+
+    const elevWindBonus = f.level <= 0 ? 0.90 : f.level === 1 ? 1.0 : f.level === 2 ? 1.22 : f.level === 3 ? 1.50 : 1.95;
+    const windMult = Number(Math.min(3.2, (biome.windMult ?? 1.0) * elevWindBonus + Math.max(f.polarStorm, f.southStorm) * 0.9).toFixed(2));
+
     return {
-      biomeId: biome.id, biome, depth: Number(depth.toFixed(2)), sizePower, baseTempOffset, tempOffset: Number(tempOffset.toFixed(1)),
-      humidity: biome.humidity ?? 0.5, windMult: biome.windMult ?? 1.0,
-      isExtreme: Boolean(biome.isExtreme || f.isBarrier || tempOffset <= -35 || tempOffset >= 35),
-      dustLevel, toxLevel, acidLevel, radLevel, acidRain, isBarrier: f.isBarrier, seaDepthM: f.seaDepthM, magmaCoreFrac: f.magmaCoreFrac,
+      biomeId: biome.id, biome,
+      h: Number(f.h.toFixed(3)), level: f.level,
+      elevName: ELEVATION_LEVEL_NAMES[String(f.level)] || 'Равнина',
+      depth: f.depth, sizePower: f.sizePower, baseTempOffset,
+      tempOffset: Number(tempOffset.toFixed(1)),
+      humidity: f.moisture, windMult,
+      minWindMs: f.minWindMs,
+      isExtreme: Boolean(biome.isExtreme || f.polarStorm >= 0.35 || f.southStorm >= 0.35 || f.magmaIntensity >= 0.40 || f.cryoIntensity >= 0.40 || tempOffset <= -32 || tempOffset >= 34),
+      dustLevel: f.dustLevel, toxLevel: f.toxLevel, acidLevel: f.acidLevel, radLevel: f.radLevel, acidRain: f.acidRain,
+      polarStorm: f.polarStorm, southStorm: f.southStorm,
+      cryoIntensity: f.cryoIntensity, magmaIntensity: f.magmaIntensity,
+      isBarrier: false, seaDepthM: f.seaDepthM, isHugeSea: f.isHugeSea, isLavaSea: f.isLavaSea, magmaCoreFrac: f.magmaCoreFrac,
     };
   }
 
@@ -494,9 +697,13 @@ export class World {
   getBiomeAtWorldPos(x, y) { return this.getBiomeSampleAt(x, y).biome; }
 
   getSeaDepthAt(x, y) {
-    const f = sampleWorldField(x, y);
-    const isSea = f.bestLocal?.lb.biomeId === 'sea';
-    return { depthM: f.seaDepthM, seaUid: isSea ? f.bestLocal.lb.uid : null, edgeDistM: isSea ? f.bestLocal.edgeDistM : 0 };
+    const f = sampleWorldField(x, y, this.blastedCliffs);
+    if (f.isLavaSea) return { depthM: 0, lavaDepthM: f.basinDepthM, seaUid: null, edgeDistM: 0, waterQuality: 'lava', isHugeSea: false };
+    return {
+      depthM: f.seaDepthM, lavaDepthM: 0, seaUid: f.seaUid,
+      edgeDistM: f.seaDepthM > 0 ? 16 + f.seaDepthM : 0,
+      waterQuality: f.waterQuality, isHugeSea: f.isHugeSea,
+    };
   }
 
   computeInitialIceCm(x, y, waterQuality = 'dirty', time = null) {
@@ -505,62 +712,65 @@ export class World {
     const thickT = CONFIG.WATER?.ICE_THICK_TEMP_C ?? -6;
     const effFreeze = waterQuality === 'salty' ? freezeT - 3 : freezeT;
     const sample = this.getBiomeSampleAt(x, y, time?.hourOfDay ?? 12);
-    const localT = time
-      ? time.getAmbientTemp(sample.tempOffset || 0, sample.isExtreme)
-      : (13.5 + (sample.tempOffset || 0));
+    const localT = time ? time.getAmbientTemp(sample.tempOffset || 0, sample.isExtreme) : (13.5 + (sample.tempOffset || 0));
     if (localT >= effFreeze) return 0;
-    if (localT <= thickT) {
-      return Number(Math.min(35, Math.max(18, 18 + (thickT - localT) * 0.4)).toFixed(1));
-    }
+    if (localT <= thickT) return Number(Math.min(35, Math.max(18, 18 + (thickT - localT) * 0.4)).toFixed(1));
     return Number(Math.min(9.2, Math.max(3.0, (effFreeze - localT) * 1.4)).toFixed(1));
   }
 
-  getOrCreateSeaPondProxy(seaUid, x, y) {
+  getOrCreateSeaPondProxy(seaUid, x, y, wq = 'dirty', isHuge = false) {
     let p = this.seaPonds.get(seaUid);
+    const wLabel = wq === 'lava' ? 'Лавовая лужа' : (isHuge || wq === 'salty') ? 'Море (солёная вода)' : wq === 'toxic' ? 'Токсичное озеро' : wq === 'acid' ? 'Кислотное озеро' : wq === 'radioactive' ? 'Радиоактивное озеро' : 'Озеро';
     if (!p) {
-      const iceCm = this.computeInitialIceCm(x, y, 'salty', this._timeRef);
-      p = { id: `sea_${seaUid}`, isSea: true, seaUid, kind: 'pond', name: 'Море (солёная вода)', iconKey: 'pond', x: Number(x.toFixed(2)), y: Number(y.toFixed(2)), radius: 12, waterQuality: 'salty', iceThicknessCm: iceCm, iceHoles: [] };
+      const iceCm = this.computeInitialIceCm(x, y, wq, this._timeRef);
+      p = { id: `sea_${seaUid}`, isSea: true, seaUid, kind: 'pond', name: wLabel, iconKey: 'pond', x: Number(x.toFixed(2)), y: Number(y.toFixed(2)), radius: 12, waterQuality: wq, isLava: wq === 'lava', iceThicknessCm: iceCm, iceHoles: [] };
       this.seaPonds.set(seaUid, p);
-    } else { p.x = Number(x.toFixed(2)); p.y = Number(y.toFixed(2)); }
+    } else { p.x = Number(x.toFixed(2)); p.y = Number(y.toFixed(2)); p.name = wLabel; }
     return p;
   }
 
-  getSeaPondProxyAt(x, y) { const s = this.getSeaDepthAt(x, y); return (s.seaUid && s.depthM > 0) ? this.getOrCreateSeaPondProxy(s.seaUid, x, y) : null; }
+  getSeaPondProxyAt(x, y) {
+    const f = sampleWorldField(x, y, this.blastedCliffs);
+    if (f.isLavaSea) {
+      return { id: `lava_${Math.floor(x / 60)}_${Math.floor(y / 60)}`, isSea: true, kind: 'pond', name: 'Лавовая лужа', iconKey: 'pond', x: Number(x.toFixed(2)), y: Number(y.toFixed(2)), radius: 8, waterQuality: 'lava', isLava: true, iceThicknessCm: 0, iceHoles: [] };
+    }
+    return (f.seaUid && f.seaDepthM > 0) ? this.getOrCreateSeaPondProxy(f.seaUid, x, y, f.waterQuality, f.isHugeSea) : null;
+  }
 
   computeSeaShoreAt(x, y) {
-    const s = this.getSeaDepthAt(x, y);
-    if (!s.seaUid || s.depthM > 0) return null;
-    const dW = SEA_BEACH_WIDTH_M - s.edgeDistM;
-    if (dW < 0 || dW > 2.2) return null;
-    const eps = 0.8;
-    const gx = this.getSeaDepthAt(x + eps, y).edgeDistM - this.getSeaDepthAt(x - eps, y).edgeDistM;
-    const gy = this.getSeaDepthAt(x, y + eps).edgeDistM - this.getSeaDepthAt(x, y - eps).edgeDistM;
-    return { pond: this.getOrCreateSeaPondProxy(s.seaUid, x, y), dist: Number(dW.toFixed(2)), rotationDeg: Math.round((Math.atan2(gy, gx) * 180) / Math.PI), waterQuality: 'salty' };
+    const h = rawElevationAt(x, y);
+    if (h < 0 || h > 0.08) return null;
+    const eps = 1.0;
+    const gx = (rawElevationAt(x + eps, y) - rawElevationAt(x - eps, y)) / (2 * eps);
+    const gy = (rawElevationAt(x, y + eps) - rawElevationAt(x, y - eps)) / (2 * eps);
+    const gMag = Math.hypot(gx, gy);
+    if (gMag < 0.001) return null;
+    const dW = h / gMag;
+    if (dW > 2.2) return null;
+    const wx = x - (gx / gMag) * (dW + 0.8), wy = y - (gy / gMag) * (dW + 0.8);
+    const s = this.getSeaDepthAt(wx, wy);
+    if (!s.seaUid || s.depthM <= 0 || s.waterQuality === 'lava') return null;
+    return {
+      pond: this.getOrCreateSeaPondProxy(s.seaUid, wx, wy, s.waterQuality, s.isHugeSea),
+      dist: Number(dW.toFixed(2)),
+      rotationDeg: Math.round((Math.atan2(-gy, -gx) * 180) / Math.PI),
+      waterQuality: s.waterQuality || 'dirty',
+    };
   }
 
   addCustomMarker({ title, desc = '', iconKey = 'mk_cross', x, y, tracked = false, isDeathMarker = false }) {
-    const m = {
-      id: `mk_${markerIdSeq++}`,
-      title: (title || 'Метка').trim(),
-      desc: (desc || '').trim(),
-      iconKey,
-      x: Number(x.toFixed(1)),
-      y: Number(y.toFixed(1)),
-      isAutoTent: false,
-      tracked: Boolean(tracked),
-      isDeathMarker: Boolean(isDeathMarker),
-    };
+    const m = { id: `mk_${markerIdSeq++}`, title: (title || 'Метка').trim(), desc: (desc || '').trim(), iconKey, x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), isAutoTent: false, tracked: Boolean(tracked), isDeathMarker: Boolean(isDeathMarker) };
     this.mapMarkers.push(m); return m;
   }
   removeMarker(id) { const idx = this.mapMarkers.findIndex(m => m.id === id); if (idx !== -1) this.mapMarkers.splice(idx, 1); }
 
   syncTentMarkers(structures) {
-    const builtBases = structures.structures.filter(s => s.built && Boolean(REGISTRY.get('structures', s.kind)?.isSpawnPoint || s.kind === 'tent' || s.kind === 'dome'));
+    const builtBases = structures.structures.filter(s => s.built && Boolean(REGISTRY.get('structures', s.kind)?.isSpawnPoint || s.kind === 'tent' || s.kind === 'dome' || s.kind === 'composite_dome'));
     const validIds = new Set(builtBases.map(t => t.id));
     this.mapMarkers = this.mapMarkers.filter(m => !m.isAutoTent || validIds.has(m.tentId));
     for (const t of builtBases) {
       const def = REGISTRY.get('structures', t.kind), cleanTitle = def?.name || t.name;
-      const desc = t.kind === 'dome' ? `Купольная база R=${t.radius.toFixed(1)} м (${t.powered ? 'питание EU ✓' : 'автономно / 0 EU'}).` : 'Укрытие и точка возрождения.';
+      const desc = (t.kind === 'dome' || t.kind === 'composite_dome') ? `Купольная база R=${t.radius.toFixed(1)} м (${t.powered ? 'питание EU ✓' : 'автономно / 0 EU'}).` : 'Укрытие и точка возрождения.';
       const ex = this.mapMarkers.find(m => m.isAutoTent && m.tentId === t.id);
       if (!ex) this.mapMarkers.push({ id: `mk_base_${t.id}`, tentId: t.id, isAutoTent: true, title: cleanTitle, desc, iconKey: 'mk_home', x: Number(t.x.toFixed(1)), y: Number(t.y.toFixed(1)) });
       else { ex.title = cleanTitle; ex.desc = desc; }
@@ -582,15 +792,12 @@ export class World {
   stepChunkQueue(x, y, radiusChunks = 3, viewGuard = null, maxPerFrame = 1, budgetMs = 2.5) {
     const cx0 = Math.floor(x / CONFIG.CHUNK_SIZE_M), cy0 = Math.floor(y / CONFIG.CHUNK_SIZE_M);
     const missing = [];
-    for (let dx = -radiusChunks; dx <= radiusChunks; dx++) {
-      for (let dy = -radiusChunks; dy <= radiusChunks; dy++) {
-        const cx = cx0 + dx, cy = cy0 + dy, key = this.chunkKey(cx, cy);
-        if (!this.chunks.has(key)) missing.push({ cx, cy, key, d2: dx * dx + dy * dy });
-      }
+    for (let dx = -radiusChunks; dx <= radiusChunks; dx++) for (let dy = -radiusChunks; dy <= radiusChunks; dy++) {
+      const cx = cx0 + dx, cy = cy0 + dy, key = this.chunkKey(cx, cy);
+      if (!this.chunks.has(key)) missing.push({ cx, cy, key, d2: dx * dx + dy * dy });
     }
     if (!missing.length) return [];
     missing.sort((a, b) => a.d2 - b.d2);
-
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const newlyCreated = [];
     for (let i = 0; i < missing.length && i < maxPerFrame; i++) {
@@ -599,203 +806,256 @@ export class World {
       const chunk = this.generateChunk(it.cx, it.cy, biomeId, viewGuard);
       this.chunks.set(it.key, chunk);
       newlyCreated.push({ cx: it.cx, cy: it.cy, biomeId, chunk });
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (now - t0 >= budgetMs) break;
+      if ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0 >= budgetMs) break;
     }
     return newlyCreated;
   }
 
-  isPondTouchingSea(px, py, polygon, radius, marginM = 4.0) {
-    if (this.getSeaDepthAt(px, py).edgeDistM > 0) return true;
-    const pts = [];
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
-      pts.push([px + Math.cos(a) * (radius + marginM), py + Math.sin(a) * (radius + marginM)]);
-      pts.push([px + Math.cos(a) * (radius * 0.55), py + Math.sin(a) * (radius * 0.55)]);
-    }
-    if (polygon?.length) {
-      for (let i = 0; i < polygon.length; i += 4) {
-        const vx = polygon[i].x, vy = polygon[i].y, len = Math.hypot(vx, vy) || 1;
-        pts.push([px + vx + (vx / len) * marginM, py + vy + (vy / len) * marginM]);
-      }
-    }
-    for (let i = 0; i < pts.length; i++) {
-      if (this.getSeaDepthAt(pts[i][0], pts[i][1]).edgeDistM > 0) return true;
-    }
-    return false;
-  }
+  isPondTouchingSea(px, py, _poly, radius, marginM = 4.0) { return rawElevationAt(px, py) < 0.04; }
 
   isPointInAnyPond(x, y, padM = 0) {
-    const sea = this.getSeaDepthAt(x, y);
-    if (sea.seaUid && sea.edgeDistM > SEA_BEACH_WIDTH_M - padM) return true;
-    for (const p of this.ponds) {
-      if (Math.hypot(x - p.x, y - p.y) > p.radius + padM + 1.0) continue;
-      if (analyzePointInPond(x, y, p).signedDist > -padM) return true;
-    }
-    return false;
+    return rawElevationAt(x, y) < padM / BASIN_DEPTH_SCALE;
   }
 
-  clearNodesInsidePond(pond, padM = 0.9) {
-    const r = pond.radius + padM + 2.0, cs = CONFIG.CHUNK_SIZE_M;
-    const minCx = Math.floor((pond.x - r) / cs), maxCx = Math.floor((pond.x + r) / cs);
-    const minCy = Math.floor((pond.y - r) / cs), maxCy = Math.floor((pond.y + r) / cs);
-    for (let cx = minCx; cx <= maxCx; cx++) for (let cy = minCy; cy <= maxCy; cy++) {
-      const ch = this.chunks.get(this.chunkKey(cx, cy));
-      if (!ch) continue;
-      ch.nodes = ch.nodes.filter(n => n.kind === 'pond' || Math.hypot(n.x - pond.x, n.y - pond.y) > pond.radius + padM + 1.5 || analyzePointInPond(n.x, n.y, pond).signedDist <= -padM);
-    }
-  }
+  clearNodesInsidePond() {}
 
-  generateChunk(cx, cy, biomeId = 'meadow', viewGuard = null) {
+  // ===== ГЕНЕРАЦИЯ ЧАНКА: БЕЗ ОБЪЕКТОВ-ОЗЁР, КУЧНЫЕ ЛЕСА, СТРОГИЕ ОТСТУПЫ, БОГАТЫЙ ЦЕНТР ЭКСТРИМА =====
+  generateChunk(cx, cy, biomeId = 'meadow') {
     const rng = mulberry32(hashChunk(cx, cy));
-    const biome = REGISTRY.get('biomes', biomeId) || REGISTRY.list('biomes')[0];
+    const biome = REGISTRY.get('biomes', biomeId) || REGISTRY.get('biomes', 'meadow');
     const size = CONFIG.CHUNK_SIZE_M, ox = cx * size, oy = cy * size, nodes = [];
-    if (biome?.isBarrier) return { biomeId: biome.id, nodes };
+    const centerF = sampleWorldField(ox + size * 0.5, oy + size * 0.5, this.blastedCliffs);
 
-    const isStarterChunk = cx === 0 && cy === 0;
-    const pondChance = biome?.pondChance ?? 0.09;
-    if (isStarterChunk || (!biome?.isSea && pondChance > 0 && rng() < pondChance)) {
-      let targetR = Number(biome?.pondRadius ?? 12.0);
-      if (isStarterChunk && biome?.starterPond) targetR = Number(biome.starterPond.radius ?? 4.8);
-      else if (Array.isArray(biome?.pondDiameterRange) && biome.pondDiameterRange[1] >= 6) {
-        const minD = Math.max(6, biome.pondDiameterRange[0]), maxD = Math.min(96, Math.max(minD, biome.pondDiameterRange[1]));
-        targetR = (minD + (maxD - minD) * Math.pow(rng(), 1.35)) / 2;
-      }
-      const shape = generateSmoothPondPolygon(rng, targetR);
-      const px = isStarterChunk && biome?.starterPond ? biome.starterPond.x : ox + 4 + rng() * (size - 8);
-      const py = isStarterChunk && biome?.starterPond ? biome.starterPond.y : oy + 4 + rng() * (size - 8);
-      const offScreenOk = isStarterChunk || !viewGuard || (
-        Math.abs(px - viewGuard.x) > viewGuard.halfW + shape.radius + 6.0 ||
-        Math.abs(py - viewGuard.y) > viewGuard.halfH + shape.radius + 6.0
-      );
-      if (offScreenOk && !this.isPondTouchingSea(px, py, shape.polygon, shape.radius, 4.0) && !this.isMountainBarrierAt(px, py, shape.radius + 2.0) && (isStarterChunk || Math.hypot(px, py) > shape.radius + 7.0) && !this.ponds.some(o => Math.hypot(px - o.x, py - o.y) < shape.radius + o.radius + 5.0)) {
-        const wq = biome?.waterType || 'dirty';
-        const initIceCm = this.computeInitialIceCm(px, py, wq, this._timeRef);
-        const pondNode = { id: `n_${worldIdSeq++}`, kind: 'pond', name: wq === 'lava' ? 'Лавовое озеро' : 'Водоём', iconKey: 'pond', x: Number(px.toFixed(2)), y: Number(py.toFixed(2)), radius: shape.radius, diameterM: Number((shape.radius * 2).toFixed(1)), polygon: shape.polygon, waterQuality: wq, isLava: wq === 'lava', iceThicknessCm: initIceCm, iceHoles: [] };
-        nodes.push(pondNode); this.ponds.push(pondNode); this.clearNodesInsidePond(pondNode, 0.9);
-      }
+    // Собираем уже существующие узлы соседних загруженных чанков для строгого отступа
+    const neighborNodes = [];
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      if (dx === 0 && dy === 0) continue;
+      const nb = this.chunks.get(this.chunkKey(cx + dx, cy + dy));
+      if (nb?.nodes?.length) for (const n of nb.nodes) neighborNodes.push(n);
     }
 
-    const centerField = sampleWorldField(ox + size * 0.5, oy + size * 0.5);
-    const spawn = (rateCfg, factory, clusterKind = null) => {
-      if (!rateCfg || (rateCfg.chance !== undefined && rng() >= rateCfg.chance)) return;
-      let count = randInt(rng, rateCfg.min ?? 1, rateCfg.max ?? 1);
-      if (clusterKind === 'tree') {
-        if (biome?.noTrees) return;
-        const gC = perlin2D((ox + size * 0.5) * 0.028, (oy + size * 0.5) * 0.028, 911);
-        if (gC > 0.58) count = Math.ceil(count * 1.45);
-        if (biomeId === 'tundra' && centerField.subFrac < 0.45) count = Math.floor(count * 0.4);
-      }
-      for (let i = 0; i < count; i++) {
-        const x = ox + 1.2 + rng() * (size - 2.4), y = oy + 1.2 + rng() * (size - 2.4);
-        if (Math.hypot(x, y) < 1.8 || this.isMountainBarrierAt(x, y, 1.5) || this.isPointInAnyPond(x, y, 1.0)) continue;
-        if (clusterKind === 'tree') {
-          if (perlin2D(x * 0.028, y * 0.028, 911) < 0.41 && rng() < 0.84) continue;
-        } else if (clusterKind === 'bush') {
-          if (perlin2D(x * 0.042 + 17, y * 0.042 - 11, 977) < 0.36 && rng() < 0.78) continue;
+    const canPlaceNode = (x, y, visR, colR, avoidNearCliff = false) => {
+      if (Math.hypot(x, y) < 2.2) return false;
+      if (rawElevationAt(x, y) < 0.035) return false;
+      const el = this.getElevationAt(x, y);
+      if (el.level < 0 || el.isCliffWall || (avoidNearCliff && el.nearCliff)) return false;
+
+      const checkList = (arr) => {
+        for (let i = 0; i < arr.length; i++) {
+          const o = arr[i];
+          const oVisR = (o.radius || 0.5) * (o.visualScale || 1.0);
+          const oColR = this.getNodeColliderRadius(o);
+          const minVis = visR + oVisR + 0.34;
+          const minCol = (colR > 0 && oColR > 0) ? (colR + oColR + 0.86) : 0;
+          if (Math.hypot(x - o.x, y - o.y) < Math.max(minVis, minCol)) return false;
         }
-        const node = factory(x, y, rng);
-        if (node) nodes.push(node);
+        return true;
+      };
+      return checkList(nodes) && checkList(neighborNodes);
+    };
+
+    const pickFreePos = (visR, colR, avoidNearCliff = false, anchor = null, spreadM = 0) => {
+      for (let t = 0; t < 12; t++) {
+        let x, y;
+        if (anchor) {
+          const a = rng() * Math.PI * 2, d = 1.4 + rng() * spreadM;
+          x = clamp(anchor.x + Math.cos(a) * d, ox + 1.2, ox + size - 1.2);
+          y = clamp(anchor.y + Math.sin(a) * d, oy + 1.2, oy + size - 1.2);
+        } else {
+          x = ox + 1.2 + rng() * (size - 2.4);
+          y = oy + 1.2 + rng() * (size - 2.4);
+        }
+        if (canPlaceNode(x, y, visR, colR, avoidNearCliff)) return { x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) };
       }
+      return null;
     };
 
     const rates = biome?.spawnRates || {};
     const stocks = CONFIG.GATHER?.STOCK_RANGES || { tree: [40, 60], thick_tree: [200, 250], clay: [20, 50], boulder: [50, 150], vein: [50, 120] };
-    spawn(rates.stick, (x, y, r) => ({ id: `n_${worldIdSeq++}`, kind: 'stick', name: 'Палки на земле', x, y, radius: 0.45, baseMinutes: 0, yields: { wood: randKg(r, 0.15, 0.35) } }));
-    spawn(rates.stone, (x, y, r) => ({ id: `n_${worldIdSeq++}`, kind: 'stone', name: 'Камень на земле', x, y, radius: 0.45, baseMinutes: 0, yields: { stone: randKg(r, 0.15, 0.35) } }));
+    const isExtCenter = biome?.isExtreme || centerF.depth >= 0.25 || centerF.polarStorm >= 0.25 || centerF.southStorm >= 0.25;
+    const extFrac = isExtCenter ? clamp(Math.max(centerF.depth, centerF.polarStorm, centerF.southStorm), 0, 1) : 0;
+    const veinSizeScale = Number((0.92 + rng() * 0.22 + extFrac * 0.45).toFixed(2));
+    const richMult = Number((0.92 + extFrac * 1.45 + Math.max(0, centerF.level - 1) * 0.25).toFixed(2));
+
+    // 1. Логичный кучный спавн деревьев (рощами, где позволяют климат и высота!)
+    const treesAllowed = !biome?.noTrees && centerF.level >= 0 && centerF.level <= 2 && centerF.tempOffset > -20 && centerF.tempOffset < 28 && centerF.moisture > 0.28;
+    if (treesAllowed && (rates.tree || rates.thick_tree)) {
+      const forestDensity = clamp((centerF.moisture - 0.25) * 1.55, 0.25, 1.45) * (biomeId === 'forest' || biomeId === 'jungle' || biomeId === 'toxic_forest' ? 1.45 : 0.85);
+      const groveNoise = perlin2D((ox + size * 0.5) * 0.025, (oy + size * 0.5) * 0.025, 911);
+      const groveCount = groveNoise > 0.38 ? Math.max(1, Math.round((1 + rng() * 2) * forestDensity)) : (rng() < 0.35 ? 1 : 0);
+
+      for (let g = 0; g < groveCount; g++) {
+        const gAnchor = { x: ox + 3 + rng() * (size - 6), y: oy + 3 + rng() * (size - 6) };
+        const treesInGrove = Math.min(8, Math.max(2, Math.round((2 + rng() * 3.5) * forestDensity)));
+        for (let t = 0; t < treesInGrove; t++) {
+          const isThick = Boolean(rates.thick_tree) && rng() < (biomeId === 'forest' || biomeId === 'jungle' ? 0.38 : 0.24);
+          const visR = isThick ? 1.05 : 0.72, colR = isThick ? 0.34 : 0.36;
+          const pt = pickFreePos(visR, colR, true, gAnchor, 5.8);
+          if (!pt) continue;
+          if (isThick) {
+            const yields = { wood: randKg(rng, stocks.thick_tree[0], stocks.thick_tree[1]), leaves: randKg(rng, 2.5, 5.0) }, total = sumYieldValues(yields);
+            nodes.push({ id: `n_${worldIdSeq++}`, kind: 'thick_tree', name: 'Большое дерево', iconKey: 'thick_tree', x: pt.x, y: pt.y, radius: 1.05, canopyRadius: 1.05, trunkRadius: 0.34, colRadius: 0.34, treeState: 'alive', leafless: false, savedLeaves: yields.leaves, requiresTool: 'wood', gatherCategory: 'wood', primaryResource: 'wood', isTimedGather: true, maxStockKg: total, remainingKg: total, yields });
+          } else {
+            const yields = { wood: randKg(rng, stocks.tree[0], stocks.tree[1]), leaves: randKg(rng, 0.8, 1.8) }, total = sumYieldValues(yields);
+            nodes.push({ id: `n_${worldIdSeq++}`, kind: 'tree', name: 'Маленькое дерево', iconKey: 'tree', x: pt.x, y: pt.y, radius: 0.72, colRadius: 0.36, treeState: 'alive', leafless: false, savedLeaves: yields.leaves, requiresTool: 'wood', gatherCategory: 'wood', primaryResource: 'wood', isTimedGather: true, maxStockKg: total, remainingKg: total, yields });
+          }
+        }
+      }
+    }
+
+    // 2. Рандомные рудники и валуны (в центре экстремальных биомов крупнее, чаще и богаче!)
+    const veinTypes = biome?.veinTypes || [];
+    if (rates.vein && veinTypes.length) {
+      const vChance = Math.min(0.98, (rates.vein.chance ?? 1) + extFrac * 0.35);
+      if (rng() < vChance) {
+        const vCount = randInt(rng, rates.vein.min ?? 1, Math.round((rates.vein.max ?? 1) + extFrac * 1.6));
+        for (let i = 0; i < vCount; i++) {
+          const pick = weightedPick(veinTypes, rng); if (!pick) continue;
+          const sc = Number((0.90 + rng() * 0.25 + extFrac * 0.45).toFixed(2));
+          const visR = Number((0.92 * sc).toFixed(2)), colR = Number((visR * 0.5).toFixed(2));
+          const pt = pickFreePos(visR, colR, true);
+          if (!pt) continue;
+          const oreKg = Number((randKg(rng, stocks.vein[0], stocks.vein[1]) * richMult * sc).toFixed(1));
+          const yields = { [pick.ore]: oreKg, stone: Number((oreKg * 0.25).toFixed(2)) }, total = sumYieldValues(yields);
+          nodes.push({ id: `n_${worldIdSeq++}`, kind: 'vein', sub: pick.sub, name: pick.name, iconKey: pick.iconKey, shapeIdx: Math.floor(rng() * 6), visualScale: sc, x: pt.x, y: pt.y, radius: visR, colRadius: colR, requiresTool: 'ore', gatherCategory: 'ore', primaryResource: pick.ore, isTimedGather: true, maxStockKg: total, remainingKg: total, yields });
+        }
+      }
+    }
+
+    const boulderTraceOres = ['iron_ore', 'copper_ore', 'sulfur', 'saltpeter'].filter(id => REGISTRY.has('items', id));
+    if (rates.boulder && (rates.boulder.chance === undefined || rng() < rates.boulder.chance)) {
+      const bCount = randInt(rng, rates.boulder.min ?? 1, rates.boulder.max ?? 2);
+      for (let i = 0; i < bCount; i++) {
+        const sc = Number((0.82 + rng() * 0.36).toFixed(2));
+        const visR = Number((0.82 * sc).toFixed(2)), colR = Number((visR * 0.5).toFixed(2));
+        const pt = pickFreePos(visR, colR, false);
+        if (!pt) continue;
+        const stoneKg = Number((randKg(rng, stocks.boulder[0], stocks.boulder[1]) * sc).toFixed(1));
+        const yields = { stone: stoneKg };
+        for (const oreId of boulderTraceOres) {
+          const oreAmt = Number((stoneKg * (0.005 + rng() * 0.035)).toFixed(3));
+          if (oreAmt >= 0.005) yields[oreId] = oreAmt;
+        }
+        const total = sumYieldValues(yields);
+        nodes.push({ id: `n_${worldIdSeq++}`, kind: 'boulder', name: 'Камень', shapeIdx: Math.floor(rng() * 6), visualScale: sc, x: pt.x, y: pt.y, radius: visR, colRadius: colR, requiresTool: 'stone', gatherCategory: 'stone', primaryResource: 'stone', isTimedGather: true, maxStockKg: total, remainingKg: total, yields });
+      }
+    }
+
+    // 3. Специальные рудники и объекты экстремальных биомов (крупнее и богаче к центру)
+    if (biome?.id === 'cryo_crystals' || biome?.id === 'polar_wasteland' || centerF.cryoIntensity >= 0.36) {
+      const cCount = randInt(rng, 1, Math.round(2 + extFrac * 2));
+      for (let i = 0; i < cCount; i++) {
+        const sc = Number((0.92 + rng() * 0.24 + extFrac * 0.45).toFixed(2));
+        const visR = Number((0.88 * sc).toFixed(2)), colR = Number((visR * 0.5).toFixed(2));
+        const pt = pickFreePos(visR, colR, true); if (!pt) continue;
+        const amt = Number((randKg(rng, 18, 42) * richMult * sc).toFixed(1));
+        const yields = { coolant: amt, stone: Number((amt * 0.25).toFixed(2)) }, total = sumYieldValues(yields);
+        nodes.push({ id: `n_${worldIdSeq++}`, kind: 'vein', sub: 'cryo', name: 'Залежи хладагента', iconKey: 'salt', shapeIdx: Math.floor(rng() * 6), visualScale: sc, x: pt.x, y: pt.y, radius: visR, colRadius: colR, requiresTool: 'ore', gatherCategory: 'ore', primaryResource: 'coolant', isTimedGather: true, maxStockKg: total, remainingKg: total, yields });
+      }
+    }
+    if (biome?.id === 'magma_rifts' || centerF.magmaIntensity >= 0.40) {
+      const rCount = randInt(rng, 2, Math.round(3 + extFrac * 2.5));
+      for (let i = 0; i < rCount; i++) {
+        const sc = Number((0.80 + rng() * 0.55).toFixed(2));
+        const pt = pickFreePos(1.0 * sc, 0, true); if (!pt) continue;
+        nodes.push({ id: `n_${worldIdSeq++}`, kind: 'magma_rift', name: 'Магматический разлом', iconKey: 'magma_rift', x: pt.x, y: pt.y, radius: 1.0 * sc, rotationDeg: Math.round(rng() * 360), scale: sc, baseMinutes: 0, yields: {} });
+      }
+      const mCount = randInt(rng, 1, Math.round(2 + extFrac * 2));
+      for (let i = 0; i < mCount; i++) {
+        const sc = Number((0.92 + rng() * 0.24 + extFrac * 0.45).toFixed(2));
+        const visR = Number((0.92 * sc).toFixed(2)), colR = Number((visR * 0.5).toFixed(2));
+        const pt = pickFreePos(visR, colR, true); if (!pt) continue;
+        const cr = randInt(rng, 2, Math.round(3 + extFrac * 5)), st = randKg(rng, 8, 16);
+        const yields = { magma_crystal: cr, stone: st }, total = sumYieldValues(yields);
+        nodes.push({ id: `n_${worldIdSeq++}`, kind: 'vein', sub: 'magma', name: 'Магматическая жила', iconKey: 'magma_crystal', shapeIdx: Math.floor(rng() * 6), visualScale: sc, x: pt.x, y: pt.y, radius: visR, colRadius: colR, requiresTool: 'ore', gatherCategory: 'ore', primaryResource: 'magma_crystal', isTimedGather: true, maxStockKg: total, remainingKg: total, yields });
+      }
+    }
+    if ((['rocky', 'highlands', 'snow_peaks', 'red_meadow', 'permafrost', 'polar_wasteland'].includes(biome?.id) || centerF.level >= 2) && rng() < 0.58) {
+      const sc = veinSizeScale, visR = Number((0.92 * sc).toFixed(2)), colR = Number((visR * 0.5).toFixed(2));
+      const pt = pickFreePos(visR, colR, true);
+      if (pt) {
+        const amt = Number((randKg(rng, 40, 90) * richMult * sc).toFixed(1)), yields = { lead_ore: amt, stone: Number((amt * 0.2).toFixed(1)) }, total = sumYieldValues(yields);
+        nodes.push({ id: `n_${worldIdSeq++}`, kind: 'vein', sub: 'lead', name: 'Свинцовый рудник', iconKey: 'lead_ore', shapeIdx: Math.floor(rng() * 6), visualScale: sc, x: pt.x, y: pt.y, radius: visR, colRadius: colR, requiresTool: 'ore', gatherCategory: 'ore', primaryResource: 'lead_ore', isTimedGather: true, maxStockKg: total, remainingKg: total, yields });
+      }
+    }
+    if (biome?.id === 'red_meadow' || centerF.radLevel >= 3.0) {
+      const uCount = randInt(rng, 1, Math.round(1.5 + extFrac * 1.8));
+      for (let i = 0; i < uCount; i++) {
+        const sc = Number((0.92 + rng() * 0.25 + extFrac * 0.45).toFixed(2));
+        const visR = Number((0.92 * sc).toFixed(2)), colR = Number((visR * 0.5).toFixed(2));
+        const pt = pickFreePos(visR, colR, true); if (!pt) continue;
+        const uKg = Number((randKg(rng, 28, 70) * richMult * sc).toFixed(1));
+        const yields = { uranium_ore: uKg, stone: Number((uKg * 0.25).toFixed(2)) }, total = sumYieldValues(yields);
+        nodes.push({ id: `n_${worldIdSeq++}`, kind: 'vein', sub: 'uranium', name: 'Урановый рудник', iconKey: 'uranium_ore', shapeIdx: Math.floor(rng() * 6), visualScale: sc, x: pt.x, y: pt.y, radius: visR, colRadius: colR, radLevel: 8.0, requiresTool: 'ore', gatherCategory: 'ore', primaryResource: 'uranium_ore', isTimedGather: true, maxStockKg: total, remainingKg: total, yields });
+      }
+    }
+    if ((biome?.oilPoolChance || 0) > 0 && rng() < biome.oilPoolChance) {
+      const pt = pickFreePos(1.15, 0, true);
+      if (pt) nodes.push({ id: `n_${worldIdSeq++}`, kind: 'oil_pool', name: 'Нефтяная лужа', iconKey: 'oil_pool', x: pt.x, y: pt.y, radius: 1.15, isOilPool: true, baseMinutes: 0, yields: {} });
+    }
+    if (biome?.id === 'scorched_wasteland' || centerF.dustLevel >= 3.5) {
+      const dCount = randInt(rng, 2, 4);
+      for (let i = 0; i < dCount; i++) {
+        const pt = pickFreePos(0.76, 0.38, true); if (!pt) continue;
+        const isCoal = rng() < 0.55, amt = randKg(rng, 15, 40);
+        nodes.push({ id: `n_${worldIdSeq++}`, kind: isCoal ? 'charcoal_log' : 'dead_tree', name: isCoal ? 'Угольное бревно' : 'Сухостой', iconKey: isCoal ? 'charcoal_log' : 'dead_tree', x: pt.x, y: pt.y, radius: 0.76, colRadius: 0.38, treeState: isCoal ? 'charred' : 'dead', leafless: true, requiresTool: 'wood', gatherCategory: 'wood', primaryResource: isCoal ? 'coal' : 'wood_chips', isTimedGather: true, maxStockKg: amt, remainingKg: amt, yields: isCoal ? { coal: amt } : { wood_chips: amt } });
+      }
+    }
+
+    // 4. Глина, кусты, дикие посевы, трава, кактусы, палки и камни — строго с проверкой отступа
+    if (rates.clay && (rates.clay.chance === undefined || rng() < rates.clay.chance)) {
+      const nClay = randInt(rng, rates.clay.min ?? 1, rates.clay.max ?? 1);
+      for (let i = 0; i < nClay; i++) {
+        const pt = pickFreePos(0.72, 0, false); if (!pt) continue;
+        const clayKg = randKg(rng, stocks.clay[0], stocks.clay[1]);
+        nodes.push({ id: `n_${worldIdSeq++}`, kind: 'clay', name: 'Глина', x: pt.x, y: pt.y, radius: 0.72, preferredTool: 'clay', gatherCategory: 'clay', primaryResource: 'clay', isTimedGather: true, maxStockKg: clayKg, remainingKg: clayKg, yields: { clay: clayKg } });
+      }
+    }
 
     const speciesList = REGISTRY.list('bushSpecies');
-    spawn(rates.bush, (x, y, r) => {
-      const sp = weightedPick(speciesList, r); if (!sp) return null;
-      const sproutId = sp.sproutItemId && REGISTRY.has('items', sp.sproutItemId) ? sp.sproutItemId : 'bush_sprout', dr = sp.sproutDropRange || [2, 4];
-      return { id: `n_${worldIdSeq++}`, kind: 'bush', sub: sp.id, speciesKey: sp.id, sproutItemId: sproutId, name: sp.name, iconKey: sp.iconKey, x, y, radius: 0.65, harvested: false, harvestBaseMinutes: 5, chopBaseMinutes: 15, harvestYields: rollYieldRanges(sp.harvestYieldRanges, r), chopYields: { leaves: randKg(r, 0.55, 1.35), wood: randKg(r, 0.30, 0.75), [sproutId]: randInt(r, dr[0], dr[1]) } };
-    }, 'bush');
+    if (rates.bush && (rates.bush.chance === undefined || rng() < rates.bush.chance)) {
+      const bCount = randInt(rng, rates.bush.min ?? 1, rates.bush.max ?? 3);
+      for (let i = 0; i < bCount; i++) {
+        const sp = weightedPick(speciesList, rng); if (!sp) continue;
+        const pt = pickFreePos(0.58, 0, false); if (!pt) continue;
+        const sproutId = sp.sproutItemId && REGISTRY.has('items', sp.sproutItemId) ? sp.sproutItemId : 'bush_sprout', dr = sp.sproutDropRange || [2, 4];
+        nodes.push({ id: `n_${worldIdSeq++}`, kind: 'bush', sub: sp.id, speciesKey: sp.id, sproutItemId: sproutId, name: sp.name, iconKey: sp.iconKey, x: pt.x, y: pt.y, radius: 0.58, harvested: false, harvestBaseMinutes: 5, chopBaseMinutes: 15, harvestYields: rollYieldRanges(sp.harvestYieldRanges, rng), chopYields: { leaves: randKg(rng, 0.55, 1.35), wood: randKg(rng, 0.30, 0.75), [sproutId]: randInt(rng, dr[0], dr[1]) } });
+      }
+    }
 
     const wildCropPool = REGISTRY.list('crops').filter(c => c.id !== 'cactus' && Array.isArray(c.wildBiomes) && c.wildBiomes.includes(biome?.id || biomeId)).map(c => ({ crop: c, weight: c.wildWeight || 15 }));
-    if (wildCropPool.length > 0) {
-      spawn({ chance: 0.85, min: 1, max: 3 }, (x, y, r) => {
-        const c = weightedPick(wildCropPool, r)?.crop; if (!c) return null;
+    if (wildCropPool.length > 0 && rng() < 0.85) {
+      const wCount = randInt(rng, 1, 3);
+      for (let i = 0; i < wCount; i++) {
+        const c = weightedPick(wildCropPool, rng)?.crop; if (!c) continue;
+        const pt = pickFreePos(0.55, 0, false); if (!pt) continue;
         const sproutId = c.sproutItemId && REGISTRY.has('items', c.sproutItemId) ? c.sproutItemId : 'bush_sprout', dr = c.sproutDropRange || [2, 4];
-        return { id: `n_${worldIdSeq++}`, kind: 'bush', isCrop: true, isWildCrop: true, sub: c.id, speciesKey: c.id, sproutItemId: sproutId, name: `Дикий ${c.name.toLowerCase()}`, iconKey: c.iconKey, x, y, radius: 0.58, harvested: false, harvestBaseMinutes: 4, chopBaseMinutes: 4, harvestYields: { [c.output]: randKg(r, c.yieldKg[0], c.yieldKg[1]), [sproutId]: randInt(r, dr[0], dr[1]) }, chopYields: { leaves: randKg(r, 0.15, 0.35), [sproutId]: randInt(r, 1, 2) } };
-      }, 'bush');
-    }
-
-    spawn(rates.tree, (x, y, r) => {
-      const yields = { wood: randKg(r, stocks.tree[0], stocks.tree[1]), leaves: randKg(r, 0.8, 1.8) }, total = sumYieldValues(yields);
-      return { id: `n_${worldIdSeq++}`, kind: 'tree', name: 'Маленькое дерево', iconKey: 'tree', x, y, radius: 0.75, treeState: 'alive', leafless: false, savedLeaves: yields.leaves, requiresTool: 'wood', gatherCategory: 'wood', primaryResource: 'wood', isTimedGather: true, maxStockKg: total, remainingKg: total, yields };
-    }, 'tree');
-
-    spawn(rates.thick_tree, (x, y, r) => {
-      const yields = { wood: randKg(r, stocks.thick_tree[0], stocks.thick_tree[1]), leaves: randKg(r, 2.5, 5.0) }, total = sumYieldValues(yields);
-      return { id: `n_${worldIdSeq++}`, kind: 'thick_tree', name: 'Большое дерево', iconKey: 'thick_tree', x, y, radius: 1.0, canopyRadius: 1.0, trunkRadius: 0.32, treeState: 'alive', leafless: false, savedLeaves: yields.leaves, requiresTool: 'wood', gatherCategory: 'wood', primaryResource: 'wood', isTimedGather: true, maxStockKg: total, remainingKg: total, yields };
-    }, 'tree');
-
-    const boulderExtras = (biome?.boulderExtras || ['coal', 'copper_ore', 'iron_ore', 'sulfur', 'saltpeter']).filter(id => REGISTRY.has('items', id));
-    spawn(rates.boulder, (x, y, r) => {
-      const yields = { stone: randKg(r, stocks.boulder[0], stocks.boulder[1]) };
-      if (boulderExtras.length > 0) {
-        const p1 = boulderExtras[Math.floor(r() * boulderExtras.length)], p2 = boulderExtras[Math.floor(r() * boulderExtras.length)], extra = randKg(r, 1.5, 4.5);
-        if (p1 === p2) yields[p1] = extra; else { const h = Number((extra * 0.55).toFixed(2)); yields[p1] = h; yields[p2] = Number((extra - h).toFixed(2)); }
+        nodes.push({ id: `n_${worldIdSeq++}`, kind: 'bush', isCrop: true, isWildCrop: true, sub: c.id, speciesKey: c.id, sproutItemId: sproutId, name: `Дикий ${c.name.toLowerCase()}`, iconKey: c.iconKey, x: pt.x, y: pt.y, radius: 0.55, harvested: false, harvestBaseMinutes: 4, chopBaseMinutes: 4, harvestYields: { [c.output]: randKg(rng, c.yieldKg[0], c.yieldKg[1]), [sproutId]: randInt(rng, dr[0], dr[1]) }, chopYields: { leaves: randKg(rng, 0.15, 0.35), [sproutId]: randInt(rng, 1, 2) } });
       }
-      const total = sumYieldValues(yields);
-      return { id: `n_${worldIdSeq++}`, kind: 'boulder', name: 'Камень', x, y, radius: 0.85, requiresTool: 'stone', gatherCategory: 'stone', primaryResource: 'stone', isTimedGather: true, maxStockKg: total, remainingKg: total, yields };
-    });
-
-    spawn(rates.clay, (x, y, r) => {
-      const clayKg = randKg(r, stocks.clay[0], stocks.clay[1]);
-      return { id: `n_${worldIdSeq++}`, kind: 'clay', name: 'Глина', x, y, radius: 0.72, preferredTool: 'clay', gatherCategory: 'clay', primaryResource: 'clay', isTimedGather: true, maxStockKg: clayKg, remainingKg: clayKg, yields: { clay: clayKg } };
-    });
-
-    const veinTypes = biome?.veinTypes || [];
-    const richMult = centerField.bestLocal ? (0.85 + centerField.bestLocal.lb.sizePower * 0.75) : 1.0;
-    spawn(rates.vein, (x, y, r) => {
-      const pick = weightedPick(veinTypes, r); if (!pick) return null;
-      const oreKg = Number((randKg(r, stocks.vein[0], stocks.vein[1]) * richMult).toFixed(1)), yields = { [pick.ore]: oreKg, stone: Number((oreKg * 0.25).toFixed(2)) }, total = sumYieldValues(yields);
-      return { id: `n_${worldIdSeq++}`, kind: 'vein', sub: pick.sub, name: pick.name, iconKey: pick.iconKey, x, y, radius: 0.95, requiresTool: 'ore', gatherCategory: 'ore', primaryResource: pick.ore, isTimedGather: true, maxStockKg: total, remainingKg: total, yields };
-    });
-
-    if ((biome?.oilPoolChance || 0) > 0 && rng() < biome.oilPoolChance) {
-      const x = ox + 3 + rng() * (size - 6), y = oy + 3 + rng() * (size - 6);
-      if (Math.hypot(x, y) > 8 && !this.isMountainBarrierAt(x, y, 2.0) && !this.isPointInAnyPond(x, y, 1.5)) nodes.push({ id: `n_${worldIdSeq++}`, kind: 'oil_pool', name: 'Нефтяная лужа', iconKey: 'oil_pool', x, y, radius: 1.15, isOilPool: true, baseMinutes: 0, yields: {} });
     }
-    if (biome?.id === 'scorched_wasteland') {
-      spawn({ min: 2, max: 4 }, (x, y, r) => {
-        const isCoal = r() < 0.55, amt = randKg(r, 15, 40);
-        return { id: `n_${worldIdSeq++}`, kind: isCoal ? 'charcoal_log' : 'dead_tree', name: isCoal ? 'Угольное бревно' : 'Сухостой', iconKey: isCoal ? 'charcoal_log' : 'dead_tree', x, y, radius: 0.78, treeState: isCoal ? 'charred' : 'dead', leafless: true, requiresTool: 'wood', gatherCategory: 'wood', primaryResource: isCoal ? 'coal' : 'wood_chips', isTimedGather: true, maxStockKg: amt, remainingKg: amt, yields: isCoal ? { coal: amt } : { wood_chips: amt } };
-      });
-    }
+
     if (biome?.id === 'desert' || biome?.id === 'scorched_wasteland') {
-      spawn(biome.id === 'desert' ? { min: 2, max: 4 } : { chance: 0.45, min: 1, max: 2 }, (x, y, r) => ({
-        id: `n_${worldIdSeq++}`, kind: 'cactus', name: 'Кактус', iconKey: 'cactus', x, y, radius: 0.62, baseMinutes: 0, yields: { cactus_flesh: randKg(r, 0.35, 0.85), sprout_cactus: randInt(r, 2, 4) },
-      }));
+      const cCount = randInt(rng, biome.id === 'desert' ? 2 : 1, biome.id === 'desert' ? 4 : 2);
+      for (let i = 0; i < cCount; i++) {
+        const pt = pickFreePos(0.58, 0.28, false); if (!pt) continue;
+        nodes.push({ id: `n_${worldIdSeq++}`, kind: 'cactus', name: 'Кактус', iconKey: 'cactus', x: pt.x, y: pt.y, radius: 0.58, colRadius: 0.28, baseMinutes: 0, yields: { cactus_flesh: randKg(rng, 0.35, 0.85), sprout_cactus: randInt(rng, 2, 4) } });
+      }
     }
-    if (biome?.id === 'cryo_crystals') {
-      spawn({ min: 2, max: 3 }, (x, y, r) => {
-        const amt = Number((randKg(r, 15, 38) * richMult).toFixed(1));
-        return { id: `n_${worldIdSeq++}`, kind: 'vein', sub: 'cryo', name: 'Залежи хладагента', iconKey: 'salt', x, y, radius: 0.9, requiresTool: 'ore', gatherCategory: 'ore', primaryResource: 'coolant', isTimedGather: true, maxStockKg: amt, remainingKg: amt, yields: { coolant: amt } };
-      });
-    }
-    if (biome?.id === 'magma_rifts') {
-      spawn({ chance: 0.92, min: 2, max: 5 }, (x, y, r) => ({
-        id: `n_${worldIdSeq++}`, kind: 'magma_rift', name: 'Магматический разлом', iconKey: 'magma_rift',
-        x, y, radius: 1.05, rotationDeg: Math.round(r() * 360), scale: Number((0.8 + r() * 0.55).toFixed(2)),
-        baseMinutes: 0, yields: {},
-      }));
-      spawn({ chance: 0.78, min: 1, max: centerField.magmaCoreFrac >= 0.55 ? 3 : 2 }, (x, y, r) => {
-        const cr = randInt(r, 2, centerField.magmaCoreFrac >= 0.55 ? 6 : 4), st = randKg(r, 8, 16);
-        const yields = { magma_crystal: cr, stone: st }, total = sumYieldValues(yields);
-        return { id: `n_${worldIdSeq++}`, kind: 'vein', sub: 'copper', name: 'Магматическая жила', iconKey: 'magma_crystal', x, y, radius: 0.95, requiresTool: 'ore', gatherCategory: 'ore', primaryResource: 'magma_crystal', isTimedGather: true, maxStockKg: total, remainingKg: total, yields };
-      });
-    }
-    if ((biome?.id === 'rocky' || biome?.id === 'red_meadow' || biome?.id === 'permafrost') && rng() < 0.55) {
-      spawn({ min: 1, max: 1 }, (x, y, r) => {
-        const amt = randKg(r, 40, 90), yields = { lead_ore: amt, stone: Number((amt * 0.2).toFixed(1)) }, total = sumYieldValues(yields);
-        return { id: `n_${worldIdSeq++}`, kind: 'vein', sub: 'iron', name: 'Свинцовый рудник', iconKey: 'iron_ore', x, y, radius: 0.95, requiresTool: 'ore', gatherCategory: 'ore', primaryResource: 'lead_ore', isTimedGather: true, maxStockKg: total, remainingKg: total, yields };
-      });
-    }
-    if (biome?.id === 'red_meadow') {
-      const sample = this.getBiomeSampleAt(ox + size / 2, oy + size / 2);
-      for (const n of nodes) if (n.kind !== 'pond') n.radLevel = Number((sample.radLevel * 0.35).toFixed(1));
+
+    const spawnSimple = (rateCfg, visR, factory) => {
+      if (!rateCfg || (rateCfg.chance !== undefined && rng() >= rateCfg.chance)) return;
+      const cnt = randInt(rng, rateCfg.min ?? 1, rateCfg.max ?? 1);
+      for (let i = 0; i < cnt; i++) {
+        const pt = pickFreePos(visR, 0, false); if (!pt) continue;
+        nodes.push(factory(pt.x, pt.y, rng));
+      }
+    };
+    spawnSimple(rates.grass, 0.44, (x, y, r) => ({ id: `n_${worldIdSeq++}`, kind: 'grass', name: 'Трава', iconKey: 'grass', x, y, radius: 0.44, baseMinutes: 5, yields: { leaves: randKg(r, 0.28, 0.68) } }));
+    spawnSimple(rates.stick, 0.40, (x, y, r) => ({ id: `n_${worldIdSeq++}`, kind: 'stick', name: 'Палки на земле', x, y, radius: 0.40, baseMinutes: 0, yields: { wood: randKg(r, 0.15, 0.35) } }));
+    spawnSimple(rates.stone, 0.38, (x, y, r) => ({ id: `n_${worldIdSeq++}`, kind: 'stone', name: 'Камень на земле', x, y, radius: 0.38, baseMinutes: 0, yields: { stone: randKg(r, 0.15, 0.35) } }));
+
+    if (biome?.id === 'red_meadow' || centerF.radLevel >= 3.0) {
+      for (const n of nodes) if (n.primaryResource !== 'uranium_ore') n.radLevel = Number((centerF.radLevel * 0.35).toFixed(1));
     }
     return { biomeId: biome?.id || biomeId, nodes };
   }
@@ -809,8 +1069,7 @@ export class World {
     const hrs = gameDt / 3600;
     if (hrs <= 0) return;
     const freezeT = CONFIG.WATER?.ICE_FREEZE_TEMP_C ?? 0, thickT = CONFIG.WATER?.ICE_THICK_TEMP_C ?? -6;
-    const allWater = [...this.ponds, ...this.seaPonds.values()];
-    for (const p of allWater) {
+    for (const p of this.seaPonds.values()) {
       if (p.waterQuality === 'lava') continue;
       const sample = this.getBiomeSampleFast(p.x, p.y, time?.hourOfDay ?? 12, p);
       const localT = time ? time.getAmbientTemp(sample.tempOffset, sample.isExtreme) : baseAmbientTemp;
@@ -828,20 +1087,11 @@ export class World {
   }
 
   computeIceHolePosition(pond, playerX, playerY) {
-    if (pond?.isSea) {
-      const s = this.getSeaDepthAt(playerX, playerY);
-      if (s.depthM > 0) return { x: Number(playerX.toFixed(2)), y: Number(playerY.toFixed(2)) };
-      const sh = this.computeSeaShoreAt(playerX, playerY);
-      if (sh) { const rad = (sh.rotationDeg * Math.PI) / 180; return { x: Number((playerX + Math.cos(rad) * (sh.dist + 0.7)).toFixed(2)), y: Number((playerY + Math.sin(rad) * (sh.dist + 0.7)).toFixed(2)) }; }
-      return { x: Number(pond.x.toFixed(2)), y: Number(pond.y.toFixed(2)) };
-    }
-    if (analyzePointInPond(playerX, playerY, pond).inside) return { x: Number(playerX.toFixed(2)), y: Number(playerY.toFixed(2)) };
-    const dx = pond.x - playerX, dy = pond.y - playerY, dist = Math.hypot(dx, dy) || 1;
-    for (let step = 0.4; step <= Math.min(dist, 4.0); step += 0.3) {
-      const tx = playerX + (dx / dist) * step, ty = playerY + (dy / dist) * step;
-      if (analyzePointInPond(tx, ty, pond).inside) return { x: Number((tx + (dx / dist) * 0.35).toFixed(2)), y: Number((ty + (dy / dist) * 0.35).toFixed(2)) };
-    }
-    return { x: Number(pond.x.toFixed(2)), y: Number(pond.y.toFixed(2)) };
+    const s = this.getSeaDepthAt(playerX, playerY);
+    if (s.depthM > 0) return { x: Number(playerX.toFixed(2)), y: Number(playerY.toFixed(2)) };
+    const sh = this.computeSeaShoreAt(playerX, playerY);
+    if (sh) { const rad = (sh.rotationDeg * Math.PI) / 180; return { x: Number((playerX + Math.cos(rad) * (sh.dist + 0.7)).toFixed(2)), y: Number((playerY + Math.sin(rad) * (sh.dist + 0.7)).toFixed(2)) }; }
+    return { x: Number((pond?.x ?? playerX).toFixed(2)), y: Number((pond?.y ?? playerY).toFixed(2)) };
   }
 
   addIceHole(pond, hx, hy, currentGameHour) {
@@ -868,8 +1118,8 @@ export class World {
         const whole = Math.min(Math.floor(amt + 0.0001), Math.floor(node._discAcc[id] + 0.0001));
         if (whole >= 1) { takenMap[id] = whole; node._discAcc[id] = Math.max(0, node._discAcc[id] - whole); node.yields[id] = Math.max(0, Math.round(amt - whole)); actualTaken += whole; }
       } else {
-        const chunk = Math.min(amt, ratio >= 0.999 ? amt : Number((amt * ratio).toFixed(2)));
-        if (chunk > 0.001) { takenMap[id] = chunk; node.yields[id] = Number(Math.max(0, amt - chunk).toFixed(3)); actualTaken += chunk; }
+        const chunk = Math.min(amt, ratio >= 0.999 ? amt : Number((amt * ratio).toFixed(3)));
+        if (chunk > 0.0005) { takenMap[id] = chunk; node.yields[id] = Number(Math.max(0, amt - chunk).toFixed(3)); actualTaken += chunk; }
       }
     }
     node.remainingKg = sumYieldValues(node.yields);
@@ -887,141 +1137,94 @@ export class World {
 
   getWaterInfoAt(x, y) {
     const maxWade = CONFIG.WATER?.MAX_WADE_DEPTH_M ?? 2.0;
-    const sea = this.getSeaDepthAt(x, y);
-    if (sea.seaUid && sea.depthM > 0) {
-      const proxy = this.getOrCreateSeaPondProxy(sea.seaUid, x, y);
-      const iceState = this.getPondIceState(proxy);
-      if (iceState === 'thick') return { inWater: false, onIce: true, isSea: true, iceState, depthM: Number(sea.depthM.toFixed(2)), depthFrac: 0, pond: proxy };
-      return { inWater: iceState === 'open', onIce: false, isSea: true, iceState, depthM: Number(sea.depthM.toFixed(2)), depthFrac: clamp(sea.depthM / maxWade, 0, 1), pond: proxy };
+    const f = sampleWorldField(x, y, this.blastedCliffs);
+    if (f.isLavaSea) {
+      return { inWater: false, inLava: true, onIce: false, isSea: true, iceState: 'none', depthM: f.basinDepthM, depthFrac: clamp(f.basinDepthM / maxWade, 0, 1), pond: null };
     }
-    for (const n of this.ponds) {
-      if (Math.hypot(x - n.x, y - n.y) > n.radius + 0.5) continue;
-      const res = analyzePointInPond(x, y, n);
-      if (res.inside) {
-        if (n.waterQuality === 'lava') {
-          return { inWater: false, inLava: true, onIce: false, isSea: false, iceState: 'none', depthM: Number(res.depthM.toFixed(2)), depthFrac: clamp(res.depthM / maxWade, 0, 1), pond: n };
-        }
-        const iceState = this.getPondIceState(n);
-        if (iceState === 'thick') return { inWater: false, inLava: false, onIce: true, isSea: false, iceState, depthM: Number(res.depthM.toFixed(2)), depthFrac: 0, pond: n };
-        return { inWater: iceState === 'open', inLava: false, onIce: false, isSea: false, iceState, depthM: Number(res.depthM.toFixed(2)), depthFrac: clamp(res.depthM / maxWade, 0, 1), pond: n };
-      }
+    if (f.seaUid && f.seaDepthM > 0) {
+      const proxy = this.getOrCreateSeaPondProxy(f.seaUid, x, y, f.waterQuality, f.isHugeSea);
+      const iceState = this.getPondIceState(proxy);
+      if (iceState === 'thick') return { inWater: false, inLava: false, onIce: true, isSea: true, iceState, depthM: f.seaDepthM, depthFrac: 0, pond: proxy };
+      return { inWater: iceState === 'open', inLava: false, onIce: false, isSea: true, iceState, depthM: f.seaDepthM, depthFrac: clamp(f.seaDepthM / maxWade, 0, 1), pond: proxy };
     }
     return { inWater: false, inLava: false, onIce: false, isSea: false, iceState: 'none', depthM: 0, depthFrac: 0, pond: null };
   }
 
   getLavaThermalAt(x, y) {
-    let temp = null;
-    let inLava = false;
-    let onRift = false;
+    let temp = null, inLava = false, onRift = false;
     const maxWade = CONFIG.WATER?.MAX_WADE_DEPTH_M ?? 2.0;
-
-    for (const n of this.ponds) {
-      if (n.waterQuality !== 'lava') continue;
-      if (Math.hypot(x - n.x, y - n.y) > n.radius + 14.0) continue;
-      const res = analyzePointInPond(x, y, n);
-      if (res.inside) {
-        inLava = true;
-        const depthT = 1100 + clamp(res.depthM / Math.max(0.5, maxWade), 0, 1) * 100;
-        temp = temp === null ? depthT : Math.max(temp, depthT);
-      } else {
-        const outDist = -res.signedDist;
-        if (outDist <= 1.0) {
-          temp = temp === null ? 800 : Math.max(temp, 800);
-        } else if (outDist <= 12.0) {
-          const frac = 1 - (outDist - 1.0) / 11.0;
-          const shoreT = 65 + (800 - 65) * frac * frac;
-          temp = temp === null ? shoreT : Math.max(temp, shoreT);
-        }
-      }
+    const f = sampleWorldField(x, y, this.blastedCliffs);
+    if (f.isLavaSea) {
+      inLava = true;
+      temp = 1100 + clamp(f.basinDepthM / Math.max(0.5, maxWade), 0, 1) * 100;
+    } else if (f.h >= 0 && f.h < 0.11 && (f.magmaIntensity >= 0.42 || f.latY >= 1220 || f.tempOffset >= 52)) {
+      const frac = 1 - f.h / 0.11;
+      temp = 85 + (800 - 85) * frac * frac;
     }
-
     for (const n of this.getVisibleNodes(x, y, 7, 7)) {
       if (n.kind !== 'magma_rift') continue;
-      const d = Math.hypot(x - n.x, y - n.y);
-      const effR = 0.85 * (n.scale || 1);
-      if (d <= effR) {
-        onRift = true;
-        temp = temp === null ? 320 : Math.max(temp, 320);
-      } else if (d <= 5.2) {
+      const d = Math.hypot(x - n.x, y - n.y), effR = 0.85 * (n.scale || 1);
+      if (d <= effR) { onRift = true; temp = temp === null ? 320 : Math.max(temp, 320); }
+      else if (d <= 5.2) {
         const frac = 1 - (d - effR) / Math.max(0.5, 5.2 - effR);
         const riftT = 65 + (320 - 65) * frac * frac;
         temp = temp === null ? riftT : Math.max(temp, riftT);
       }
     }
-
     return { temp: temp !== null ? Number(temp.toFixed(1)) : null, inLava, onRift };
   }
 
   constrainMovementByWater(oldX, oldY, newX, newY, maxDepthM = null) {
     const maxWade = maxDepthM !== null ? maxDepthM : (CONFIG.WATER?.MAX_WADE_DEPTH_M ?? 2.0);
     let rx = newX, ry = newY, hitLimit = false;
-
-    const seaNew = this.getSeaDepthAt(rx, ry);
-    if (seaNew.seaUid && seaNew.depthM > 0) {
-      const proxy = this.getOrCreateSeaPondProxy(seaNew.seaUid, rx, ry);
-      const iceState = this.getPondIceState(proxy);
+    const hNew = rawElevationAt(rx, ry);
+    if (hNew < 0) {
+      const f = sampleWorldField(rx, ry, this.blastedCliffs);
+      const proxy = (!f.isLavaSea && f.seaUid) ? this.getOrCreateSeaPondProxy(f.seaUid, rx, ry, f.waterQuality, f.isHugeSea) : null;
+      const iceState = proxy ? this.getPondIceState(proxy) : 'open';
       if (iceState !== 'thick') {
         const lim = iceState === 'thin' ? 0.0 : maxWade;
-        const oldD = this.getSeaDepthAt(oldX, oldY).depthM;
+        const oldH = rawElevationAt(oldX, oldY), oldD = oldH < 0 ? -oldH * BASIN_DEPTH_SCALE : 0;
         for (let iter = 0; iter < 3; iter++) {
-          const cur = this.getSeaDepthAt(rx, ry);
-          if (cur.depthM > lim) {
+          const curH = rawElevationAt(rx, ry), curD = curH < 0 ? -curH * BASIN_DEPTH_SCALE : 0;
+          if (curD > lim) {
             hitLimit = true;
-            if (oldD > lim && cur.depthM < oldD) break;
-            const eps = 0.6;
-            const gx = (this.getSeaDepthAt(rx + eps, ry).edgeDistM - this.getSeaDepthAt(rx - eps, ry).edgeDistM) / (2 * eps);
-            const gy = (this.getSeaDepthAt(rx, ry + eps).edgeDistM - this.getSeaDepthAt(rx, ry - eps).edgeDistM) / (2 * eps);
-            const gl = Math.hypot(gx, gy) || 1, push = cur.depthM - lim + 0.02;
-            rx -= (gx / gl) * push; ry -= (gy / gl) * push;
+            if (oldD > lim && curD < oldD) break;
+            const eps = 0.8;
+            const gx = (rawElevationAt(rx + eps, ry) - rawElevationAt(rx - eps, ry)) / (2 * eps);
+            const gy = (rawElevationAt(rx, ry + eps) - rawElevationAt(rx, ry - eps)) / (2 * eps);
+            const gl = Math.hypot(gx, gy) || 1;
+            const push = (curD - lim) / BASIN_DEPTH_SCALE / Math.max(0.004, gl) + 0.04;
+            rx += (gx / gl) * Math.min(1.5, push);
+            ry += (gy / gl) * Math.min(1.5, push);
           } else break;
         }
-        if (this.getSeaDepthAt(rx, ry).depthM > lim + 0.08 && !(oldD > lim && this.getSeaDepthAt(rx, ry).depthM < oldD)) return { x: oldX, y: oldY, hitLimit: true };
+        const finH = rawElevationAt(rx, ry), finD = finH < 0 ? -finH * BASIN_DEPTH_SCALE : 0;
+        if (finD > lim + 0.12 && !(oldD > lim && finD < oldD)) return { x: oldX, y: oldY, hitLimit: true };
       }
-    }
-
-    for (const n of this.ponds) {
-      if (Math.hypot(rx - n.x, ry - n.y) > n.radius + 0.6) continue;
-      const iceState = this.getPondIceState(n);
-      if (iceState === 'thick') continue;
-      const limitDepth = iceState === 'thin' ? 0.0 : maxWade;
-      const oldRes = analyzePointInPond(oldX, oldY, n);
-      for (let iter = 0; iter < 2; iter++) {
-        const res = analyzePointInPond(rx, ry, n);
-        if (res.inside && res.depthM > limitDepth) {
-          hitLimit = true;
-          if (oldRes.inside && oldRes.depthM > limitDepth && res.depthM < oldRes.depthM) break;
-          const push = res.depthM - limitDepth + 0.002;
-          rx += res.outNx * push; ry += res.outNy * push;
-        } else break;
-      }
-      const finalRes = analyzePointInPond(rx, ry, n);
-      if (finalRes.inside && finalRes.depthM > limitDepth + 0.05 && !(oldRes.inside && oldRes.depthM > limitDepth && finalRes.depthM < oldRes.depthM)) return { x: oldX, y: oldY, hitLimit: true };
     }
     return { x: rx, y: ry, hitLimit };
   }
 
-  getTreeShelterAt(x, y) {
-    for (const n of this.getVisibleNodes(x, y, 3, 3)) {
-      if (n.kind === 'thick_tree' && n.treeState !== 'dead' && n.treeState !== 'charred' && Math.hypot(x - n.x, y - n.y) <= (n.canopyRadius || 1.0)) return { underBigTree: true, tree: n };
-    }
-    return { underBigTree: false, tree: null };
-  }
+  // Под большим деревом прятаться больше нельзя (оно только становится прозрачным за кроной)
+  getTreeShelterAt() { return { underBigTree: false, tree: null }; }
 
   canPlantAt(x, y, localTemp, structures, speciesOrCropKey = null) {
-    if (this.isMountainBarrierAt(x, y)) return { ok: false, reason: 'Нельзя сажать в горах.' };
+    const el = this.getElevationAt(x, y);
+    if (el.level < 0 || el.isCliffWall) return { ok: false, reason: 'Нельзя сажать на скале или в воде.' };
     const sp = speciesOrCropKey ? (REGISTRY.get('bushSpecies', speciesOrCropKey) || REGISTRY.get('crops', speciesOrCropKey)) : null;
     const stopLow = sp?.stopTemp?.[0] ?? sp?.stopLow ?? CONFIG.PLANT.CROP_STOP_LOW ?? 0;
     const stopHigh = sp?.stopTemp?.[1] ?? sp?.stopHigh ?? CONFIG.PLANT.CROP_STOP_HIGH ?? 58;
     if (localTemp <= stopLow || localTemp >= stopHigh) return { ok: false, reason: `Посадка запрещена при ${localTemp.toFixed(0)}°C (нужно >${stopLow}°C и <${stopHigh}°C)!` };
     for (const s of structures.structures) {
       const d = Math.hypot(s.x - x, s.y - y);
-      if (s.kind === 'dome') { if (Math.abs(d - s.radius) < 0.75) return { ok: false, reason: 'Нельзя сажать в стену купола.' }; }
+      if (s.kind === 'dome' || s.kind === 'composite_dome') { if (Math.abs(d - s.radius) < 0.75) return { ok: false, reason: 'Нельзя сажать в стену купола.' }; }
       else if (d < s.radius + 0.8) return { ok: false, reason: 'Слишком близко к структуре.' };
     }
     for (const p of this.plantedBushes) if (Math.hypot(p.x - x, p.y - y) < 1.05) return { ok: false, reason: 'Здесь уже растёт растение.' };
     if (this.isPointInAnyPond(x, y, 0.25)) return { ok: false, reason: 'Нельзя сажать в воду или на лёд.' };
     for (const n of this.getVisibleNodes(x, y, 2.2, 2.2)) {
-      if (n.isPlanted || n.kind === 'pond' || n.kind === 'stick' || n.kind === 'stone') continue;
+      if (n.isPlanted || n.kind === 'pond' || n.kind === 'stick' || n.kind === 'stone' || n.kind === 'grass') continue;
       if (Math.hypot(n.x - x, n.y - y) < Math.max(0.85, (n.radius || 0.5) + 0.35)) return { ok: false, reason: 'Место занято объектом мира.' };
     }
     return { ok: true };
@@ -1076,7 +1279,8 @@ export class World {
       const sample = this.getBiomeSampleFast(b.x, b.y, hourOfDay, b), bAmb = time ? time.getAmbientTemp(sample.tempOffset, sample.isExtreme) : ambientTemp;
       const fx = structures ? structures.getEnvironmentEffectsAt(b.x, b.y, bAmb, windAngle) : { tempBonus: 0, lightBonus: 0, overrideTemp: null, protectedFromStorm: false };
       const localTemp = (fx.overrideTemp ?? bAmb) + fx.tempBonus, localLight = Math.max(skyLight, fx.lightBonus || 0);
-      if ((time ? time.isStormActive(sample.isExtreme) : false) && !fx.inDome && !fx.protectedFromStorm) {
+      const stormNow = Boolean((time ? time.isStormActive(sample.isExtreme) : false) || (sample.polarStorm || 0) >= 0.45 || (sample.southStorm || 0) >= 0.55);
+      if (stormNow && !fx.inDome && !fx.protectedFromStorm) {
         b.stormHours = (b.stormHours || 0) + hrs; if (b.stormHours >= 2.5) { this.plantedBushes.splice(i, 1); continue; }
       } else b.stormHours = Math.max(0, (b.stormHours || 0) - hrs);
       const gf = computeCropGrowthFactor(localTemp, localLight, hourOfDay, sp), fertMult = b.fertilized ? 1.6 : 1.0;
@@ -1096,7 +1300,6 @@ export class World {
   getVisibleNodes(camX, camY, viewHalfW_M, viewHalfH_M) {
     const m = 6, minCx = Math.floor((camX - viewHalfW_M - m) / CONFIG.CHUNK_SIZE_M), maxCx = Math.floor((camX + viewHalfW_M + m) / CONFIG.CHUNK_SIZE_M);
     const minCy = Math.floor((camY - viewHalfH_M - m) / CONFIG.CHUNK_SIZE_M), maxCy = Math.floor((camY + viewHalfH_M + m) / CONFIG.CHUNK_SIZE_M), list = [];
-    for (const p of this.ponds) { const pad = (p.radius || 0) + 3; if (Math.abs(p.x - camX) <= viewHalfW_M + pad && Math.abs(p.y - camY) <= viewHalfH_M + pad) list.push(p); }
     for (let cx = minCx; cx <= maxCx; cx++) for (let cy = minCy; cy <= maxCy; cy++) {
       const ch = this.chunks.get(this.chunkKey(cx, cy)); if (!ch) continue;
       for (const n of ch.nodes) { if (n.kind === 'pond') continue; const pad = (n.radius || 0) + 3; if (Math.abs(n.x - camX) <= viewHalfW_M + pad && Math.abs(n.y - camY) <= viewHalfH_M + pad) list.push(n); }
@@ -1122,7 +1325,6 @@ export class World {
     const cx0 = Math.floor(x / cs), cy0 = Math.floor(y / cs);
     const maxR = Math.ceil(maxDist / cs);
     let best = null, bestD = maxDist;
-
     const scanChunk = (cx, cy) => {
       const ch = this.chunks.get(this.chunkKey(cx, cy));
       if (!ch || !ch.nodes?.length) return;
@@ -1133,12 +1335,10 @@ export class World {
         if (d < bestD) { bestD = d; best = n; }
       }
     };
-
     for (let r = 0; r <= maxR; r++) {
       if (best && (r - 1) * cs > bestD) break;
-      if (r === 0) {
-        scanChunk(cx0, cy0);
-      } else {
+      if (r === 0) scanChunk(cx0, cy0);
+      else {
         for (let dx = -r; dx <= r; dx++) { scanChunk(cx0 + dx, cy0 - r); scanChunk(cx0 + dx, cy0 + r); }
         for (let dy = -r + 1; dy <= r - 1; dy++) { scanChunk(cx0 - r, cy0 + dy); scanChunk(cx0 + r, cy0 + dy); }
       }
@@ -1173,6 +1373,33 @@ export class World {
     return result.sort((a, b) => a.dist - b.dist);
   }
 
+  getMergedNearbyLootEntries(x, y, isStackableFn = null, maxRangeM = CONFIG.LOOT?.NEARBY_RANGE_M ?? 2.6) {
+    const raw = this.getNearbyLootEntries(x, y, maxRangeM);
+    const merged = [], byId = new Map();
+    for (const r of raw) {
+      const canStack = isStackableFn ? Boolean(isStackableFn(r.item.id)) : false;
+      if (!canStack) {
+        merged.push({ dropId: r.dropId, entryIndex: r.entryIndex, drop: r.drop, dist: r.dist, item: { ...r.item }, sources: [{ dropId: r.dropId, entryIndex: r.entryIndex, amount: r.item.amount }] });
+        continue;
+      }
+      let ex = byId.get(r.item.id);
+      if (!ex) {
+        ex = { dropId: r.dropId, entryIndex: r.entryIndex, drop: r.drop, dist: r.dist, item: { ...r.item, amount: Number(r.item.amount.toFixed(4)) }, sources: [{ dropId: r.dropId, entryIndex: r.entryIndex, amount: r.item.amount }] };
+        byId.set(r.item.id, ex); merged.push(ex);
+      } else {
+        const oldA = ex.item.amount, addA = r.item.amount, tot = oldA + addA;
+        if (tot > 0.0001 && ((ex.item.spoilPct || 0) > 0 || (r.item.spoilPct || 0) > 0)) {
+          ex.item.spoilPct = Number((((ex.item.spoilPct || 0) * oldA + (r.item.spoilPct || 0) * addA) / tot).toFixed(2));
+        }
+        if ((r.item.radLevel || 0) > (ex.item.radLevel || 0)) ex.item.radLevel = r.item.radLevel;
+        ex.item.amount = Number(tot.toFixed(4));
+        ex.dist = Math.min(ex.dist, r.dist);
+        ex.sources.push({ dropId: r.dropId, entryIndex: r.entryIndex, amount: addA });
+      }
+    }
+    return merged;
+  }
+
   extractNearbyEntry(dropId, entryIndex, amount) {
     const drop = this.lootDrops.find(d => d.id === dropId);
     if (!drop?.entries?.[entryIndex]) return null;
@@ -1183,16 +1410,58 @@ export class World {
     return extracted;
   }
 
+  extractMergedNearbyItem(mergedEntry, wantAmount) {
+    if (!mergedEntry) return null;
+    const sources = mergedEntry.sources || [{ dropId: mergedEntry.dropId, entryIndex: mergedEntry.entryIndex, amount: mergedEntry.item.amount }];
+    let left = Math.min(mergedEntry.item.amount, Number(wantAmount));
+    if (left <= 0.0001) return null;
+    const plan = [];
+    for (const s of sources) {
+      if (left <= 0.0001) break;
+      const take = Math.min(s.amount, left);
+      if (take <= 0.0001) continue;
+      plan.push({ dropId: s.dropId, entryIndex: s.entryIndex, take });
+      left = Number((left - take).toFixed(4));
+    }
+    plan.sort((a, b) => (a.dropId === b.dropId ? b.entryIndex - a.entryIndex : String(a.dropId).localeCompare(String(b.dropId))));
+    let combined = null;
+    for (const step of plan) {
+      const part = this.extractNearbyEntry(step.dropId, step.entryIndex, step.take);
+      if (!part) continue;
+      if (!combined) combined = { ...part };
+      else {
+        const oldA = combined.amount, tot = oldA + part.amount;
+        if (tot > 0.0001 && ((combined.spoilPct || 0) > 0 || (part.spoilPct || 0) > 0)) {
+          combined.spoilPct = Number((((combined.spoilPct || 0) * oldA + (part.spoilPct || 0) * part.amount) / tot).toFixed(2));
+        }
+        if ((part.radLevel || 0) > (combined.radLevel || 0)) combined.radLevel = part.radLevel;
+        combined.amount = Number(tot.toFixed(4));
+      }
+    }
+    return combined;
+  }
+
   addOrMergeNearbyLooseItem(x, y, itemObj, currentGameHour, stackable = false) {
     if (!itemObj) return null;
-    const nearLoose = this.lootDrops.find(d => d.kind === 'loose' && Math.hypot(d.x - x, d.y - y) <= 1.2);
-    if (nearLoose) {
-      if (stackable) {
-        const ex = nearLoose.entries.find(e => e.id === itemObj.id && !e.radLevel && !itemObj.radLevel);
-        if (ex) { ex.amount = Number((ex.amount + itemObj.amount).toFixed(4)); nearLoose.createdHour = currentGameHour; return nearLoose; }
+    const maxRangeM = CONFIG.LOOT?.NEARBY_RANGE_M ?? 2.6;
+    if (stackable) {
+      for (const drop of this.lootDrops) {
+        if (drop.kind !== 'loose' || Math.hypot(drop.x - x, drop.y - y) > maxRangeM) continue;
+        const ex = (drop.entries || []).find(e => e && e.id === itemObj.id);
+        if (ex) {
+          const oldA = ex.amount, addA = itemObj.amount, tot = oldA + addA;
+          if (tot > 0.0001 && ((ex.spoilPct || 0) > 0 || (itemObj.spoilPct || 0) > 0)) {
+            ex.spoilPct = Number((((ex.spoilPct || 0) * oldA + (itemObj.spoilPct || 0) * addA) / tot).toFixed(2));
+          }
+          if ((itemObj.radLevel || 0) > (ex.radLevel || 0)) ex.radLevel = itemObj.radLevel;
+          ex.amount = Number(tot.toFixed(4));
+          drop.createdHour = currentGameHour;
+          return drop;
+        }
       }
-      nearLoose.entries.push({ ...itemObj }); nearLoose.createdHour = currentGameHour; return nearLoose;
     }
+    const nearLoose = this.lootDrops.find(d => d.kind === 'loose' && Math.hypot(d.x - x, d.y - y) <= 1.2);
+    if (nearLoose) { nearLoose.entries.push({ ...itemObj }); nearLoose.createdHour = currentGameHour; return nearLoose; }
     return this.addLootDrop({ x: x + 0.35, y: y + 0.35, kind: 'loose', entries: [{ ...itemObj }], createdHour: currentGameHour });
   }
 

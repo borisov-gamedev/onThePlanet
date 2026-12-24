@@ -3,6 +3,119 @@ import { CONFIG, CATALOG, formatApproxWeight, quantizeWeightStep } from '../conf
 
 export const EQUIP_SLOT_IDS = ['head', 'respirator', 'outerwear', 'armor', 'backpack'];
 
+export const INV_CATEGORIES = [
+  { id: 'res',   label: 'Ресурсы',    color: '#38bdf8' },
+  { id: 'items', label: 'Предметы',   color: '#fb923c' },
+  { id: 'equip', label: 'Экипировка', color: '#facc15' },
+  { id: 'food',  label: 'Еда/Мед',    color: '#4ade80' },
+  { id: 'seeds', label: 'Семена',     color: '#c084fc' },
+];
+
+export const WEIGHT_BAR_COLORS = {
+  res: '#38bdf8',
+  items: '#fb923c',
+  equip: '#facc15',
+  food: '#4ade80',
+  seeds: '#c084fc',
+  worn: '#2dd4bf',
+};
+
+export const MOD_GROUPS = [
+  { key: 'headlamp',   title: 'Налобный фонарь (F)', slotType: 'mod-headlamp',   slots: ['mod-headlamp-1'] },
+  { key: 'filter',     title: 'Запасной фильтр',     slotType: 'mod-filter',     slots: ['mod-filter-1'] },
+  { key: 'o2',         title: 'Баллоны O₂',          slotType: 'mod-o2',         slots: ['mod-o2-1', 'mod-o2-2'] },
+  { key: 'spare_mask', title: 'Запасная маска',      slotType: 'mod-spare-mask', slots: ['mod-spare-mask-1'] },
+  { key: 'coolant',    title: 'Хладагент костюма',   slotType: 'mod-coolant',    slots: ['mod-coolant-1', 'mod-coolant-2'] },
+  { key: 'rad',        title: 'Рад-контейнер (-95%)',slotType: 'mod-rad',        slots: ['mod-rad-1'] },
+  { key: 'med',        title: 'Подсумок медицины',   slotType: 'mod-med',        slots: ['mod-med-1'] },
+  { key: 'ammo',       title: 'Подсумок патронов',   slotType: 'mod-ammo',       slots: ['mod-ammo-1'] },
+  { key: 'cap',        title: 'Капсулы жиж./био',    slotType: 'mod-cap',        slots: ['mod-cap-1', 'mod-cap-2'] },
+  { key: 'freeze',     title: 'Заморозка еды/био',   slotType: 'mod-freeze',     slots: ['mod-freeze-1'] },
+  { key: 'repair',     title: 'Ремкомплект',         slotType: 'mod-repair',     slots: ['mod-repair-1'] },
+];
+
+export function getVisibleModGroups(slots = {}) {
+  const respId = slots['respirator']?.id || null;
+  const outId = slots['outerwear']?.id || null;
+  const armId = slots['armor']?.id || null;
+  const bpId = slots['backpack']?.id || null;
+  const outDef = outId ? CATALOG[outId] : null;
+  const respDef = respId ? CATALOG[respId] : null;
+
+  const capCount = (bpId === 'travel_pack' || armId === 'exoskeleton' || armId === 'ai_exoskeleton' || bpId === 'simple_backpack')
+    ? 2
+    : (bpId === 'simple_sack' ? 1 : 0);
+
+  const rules = {
+    headlamp:   { on: true, count: 1, title: 'Налобный фонарь (F)' },
+    filter:     { on: Boolean(respDef?.usesFilter), count: 1, title: respId === 'gas_mask' ? 'Фильтр противогаза' : 'Фильтр респиратора' },
+    o2:         { on: respId === 'gas_mask' || armId === 'ai_exoskeleton', count: 2, title: 'Баллоны O₂ (×2)' },
+    spare_mask: { on: respId === 'cloth_mask' || respId === 'balaclava', count: 1, title: 'Запасная маска' },
+    coolant:    { on: Boolean(outDef?.usesCoolant), count: 2, title: 'Хладагент костюма' },
+    rad:        { on: ['chem_suit', 'rad_suit', 'cryo_thermal_suit'].includes(outId) || armId === 'ai_exoskeleton', count: 1, title: 'Рад-контейнер (-95%)' },
+    med:        { on: ['chitin_vest', 'iron_armor', 'exoskeleton', 'ai_exoskeleton'].includes(armId) || ['simple_backpack', 'travel_pack'].includes(bpId), count: 1, title: 'Подсумок медицины' },
+    ammo:       { on: ['iron_armor', 'exoskeleton', 'ai_exoskeleton'].includes(armId) || bpId === 'travel_pack', count: 1, title: 'Подсумок патронов' },
+    cap:        { on: capCount > 0, count: capCount, title: capCount >= 2 ? 'Капсулы жиж./био (×2)' : 'Капсула жиж./био' },
+    freeze:     { on: bpId === 'travel_pack' || armId === 'exoskeleton' || armId === 'ai_exoskeleton', count: 1, title: 'Заморозка еды/био' },
+    repair:     { on: bpId === 'travel_pack' || armId === 'exoskeleton' || armId === 'ai_exoskeleton', count: 1, title: 'Ремкомплект' },
+  };
+
+  const result = [];
+  for (const grp of MOD_GROUPS) {
+    const r = rules[grp.key] || { on: false, count: 0, title: grp.title };
+    const occupied = grp.slots.filter(sid => Boolean(slots[sid]));
+    if (!r.on && occupied.length === 0) continue;
+    const shownSlots = r.on ? grp.slots.slice(0, r.count) : [];
+    for (const sid of occupied) if (!shownSlots.includes(sid)) shownSlots.push(sid);
+    result.push({ ...grp, title: r.title, slots: shownSlots, active: r.on });
+  }
+  return result;
+}
+
+export const CRAFT_CATEGORIES = [
+  { id: 'all',   label: 'Все' },
+  { id: 'res',   label: 'Рес.' },
+  { id: 'tools', label: 'Инстр.' },
+  { id: 'equip', label: 'Экип.' },
+  { id: 'food',  label: 'Еда' },
+];
+
+export function getItemCategory(itemId) {
+  const def = CATALOG[itemId];
+  if (!def) return 'res';
+  if (def.plantable) return 'seeds';
+  if (
+    def.eat || def.isDish || def.isCanned || def.perishable ||
+    def.healHp || def.cureTox || def.cureAcid || def.cureRad || def.wakeGain ||
+    itemId === 'healroot' || itemId === 'spoiled_food'
+  ) return 'food';
+  if (['head', 'respirator', 'outerwear', 'armor', 'backpack', 'sensor'].includes(def.type)) return 'equip';
+  if (
+    def.isTool || def.isWeapon || def.isRanged || def.isFishingRod || def.isFlashlight ||
+    def.isLiquidContainer || def.isCookingWare || def.isFreezeCapsule || def.isOxygenTank ||
+    def.leadShieldPct || def.placeableStructure || def.droneModule || def.implantSlot ||
+    itemId === 'repair_kit'
+  ) return 'items';
+  return 'res';
+}
+
+export function getCraftCategory(itemId) {
+  const def = CATALOG[itemId];
+  if (!def) return 'res';
+  if (['head', 'respirator', 'outerwear', 'armor', 'backpack', 'sensor'].includes(def.type)) return 'equip';
+  if (
+    def.eat || def.isDish || def.isCanned ||
+    def.healHp || def.cureTox || def.cureAcid || def.cureRad || def.wakeGain
+  ) return 'food';
+  if (
+    def.isTool || def.isWeapon || def.isRanged || def.isFishingRod || def.isFlashlight ||
+    def.isLiquidContainer || def.isCookingWare || def.isFreezeCapsule || def.isOxygenTank ||
+    def.leadShieldPct || def.placeableStructure || def.droneModule || def.implantSlot ||
+    itemId === 'repair_kit'
+  ) return 'tools';
+  return 'res';
+}
+
 const DISMANTLE_KEY_MATERIALS = new Set([
   'iron_ingot', 'copper_ingot', 'lead_ingot', 'lead_plate',
   'wood', 'stone', 'clay', 'coal',
@@ -159,9 +272,68 @@ export class Inventory {
   getSensorSlotCount() { return CONFIG.SENSOR_SLOTS || 5; }
   getBackpackDef() { const eq = this.slots['backpack']; return (eq && CATALOG[eq.id]) || null; }
 
-  // Сетка всегда фиксированная 7×5 (35 ячеек); рюкзаки увеличивают только максимальный вес
-  getGridSlotCount() { return CONFIG.BASE_INVENTORY_SLOTS || 35; }
+  // Каждая категория имеет свою сетку 5×5 (25 ячеек); рюкзаки увеличивают только максимальный вес
+  getGridSlotCount() { return CONFIG.BASE_INVENTORY_SLOTS || 25; }
   getBackpackSlotCount() { return this.getGridSlotCount(); }
+  getCategorySlotIds(cat) {
+    const n = this.getGridSlotCount(), out = [];
+    for (let i = 0; i < n; i++) out.push(`grid-${cat}-${i}`);
+    return out;
+  }
+  getAllGridSlotIds() {
+    const out = [];
+    for (const c of INV_CATEGORIES) out.push(...this.getCategorySlotIds(c.id));
+    return out;
+  }
+  isWornSlot(slotId) {
+    return Boolean(slotId && (EQUIP_SLOT_IDS.includes(slotId) || slotId.startsWith('sensor-') || slotId.startsWith('mod-')));
+  }
+  migrateLegacySlots() {
+    const beltMax = this.getBeltSlotCount();
+    const toMove = [];
+    for (const sid of Object.keys(this.slots)) {
+      const obj = this.slots[sid];
+      if (!obj) continue;
+      if (/^grid-\d+$/.test(sid)) {
+        toMove.push({ sid, obj }); delete this.slots[sid];
+      } else if (sid.startsWith('grid-')) {
+        const parts = sid.split('-');
+        const curCat = parts[1];
+        if (CATALOG[obj.id] && curCat !== getItemCategory(obj.id)) {
+          toMove.push({ sid, obj }); delete this.slots[sid];
+        }
+      } else if (sid.startsWith('belt-')) {
+        const idx = Number(sid.slice(5));
+        if (idx > beltMax) { toMove.push({ sid, obj }); delete this.slots[sid]; }
+      }
+    }
+    for (const { sid, obj } of toMove) {
+      if (!obj || !CATALOG[obj.id]) continue;
+      if (this.placeExistingInCategory(obj)) continue;
+      let placed = false;
+      for (let i = 1; i <= beltMax; i++) {
+        if (!this.slots[`belt-${i}`]) { this.slots[`belt-${i}`] = obj; placed = true; break; }
+      }
+      if (!placed && !this.slots[sid]) this.slots[sid] = obj;
+    }
+  }
+  placeExistingInCategory(obj) {
+    const cat = getItemCategory(obj.id), slots = this.getCategorySlotIds(cat);
+    if (this.isStackable(obj.id)) {
+      for (const sid of slots) {
+        const cur = this.slots[sid];
+        if (cur?.id === obj.id) {
+          mergeStackSpoil(cur, obj.amount, obj.spoilPct || 0);
+          cur.amount = Number((cur.amount + obj.amount).toFixed(4));
+          return true;
+        }
+      }
+    }
+    for (const sid of slots) {
+      if (!this.slots[sid]) { this.slots[sid] = obj; return true; }
+    }
+    return false;
+  }
 
   /**
    * Единый максимальный переносимый вес (100% нагрузки):
@@ -256,7 +428,7 @@ export class Inventory {
     return Number(w.toFixed(3));
   }
 
-  getItemWeight(slotObj) {
+  getItemWeight(slotObj, slotId = null) {
     if (!slotObj) return 0;
     const def = CATALOG[slotObj.id];
     if (!def) return 0;
@@ -264,18 +436,34 @@ export class Inventory {
     if (def.isFreezeCapsule && slotObj.capsuleSlots) {
       w += this.getCapsuleContentsWeight(slotObj);
     }
+    if (this.isWornSlot(slotId)) {
+      w *= (CONFIG.EQUIP_WEIGHT_MULT ?? 0.25);
+    }
     return Number(w.toFixed(3));
+  }
+
+  getWeightBreakdown() {
+    const out = { res: 0, items: 0, equip: 0, food: 0, seeds: 0, worn: 0, total: 0, max: this.getMaxCarryKg() };
+    for (const [sid, obj] of Object.entries(this.slots)) {
+      if (!obj) continue;
+      const w = this.getItemWeight(obj, sid);
+      if (this.isWornSlot(sid)) out.worn += w;
+      else out[getItemCategory(obj.id)] += w;
+      out.total += w;
+    }
+    for (const k of ['res', 'items', 'equip', 'food', 'seeds', 'worn', 'total']) out[k] = Number(out[k].toFixed(3));
+    return out;
   }
 
   getBeltWeight() {
     let w = 0;
-    for (let i = 1; i <= this.getBeltSlotCount(); i++) if (this.slots[`belt-${i}`]) w += this.getItemWeight(this.slots[`belt-${i}`]);
+    for (let i = 1; i <= this.getBeltSlotCount(); i++) if (this.slots[`belt-${i}`]) w += this.getItemWeight(this.slots[`belt-${i}`], `belt-${i}`);
     return Math.round(w * 1000) / 1000;
   }
 
   getTotalWeight() {
     let w = 0;
-    for (const [sid, obj] of Object.entries(this.slots)) if (obj && sid !== 'backpack') w += this.getItemWeight(obj);
+    for (const [sid, obj] of Object.entries(this.slots)) if (obj) w += this.getItemWeight(obj, sid);
     return Math.round(w * 1000) / 1000;
   }
 
@@ -326,10 +514,54 @@ export class Inventory {
     return { armor, acid, toxicity, electric, radPct, rainMult, dustMax, hasAcidSuit };
   }
 
+  consumeFromModSlots(itemId, amount) {
+    let left = amount;
+    const keys = Object.keys(this.slots).filter(k => k.startsWith('mod-'));
+    let total = 0;
+    for (const k of keys) if (this.slots[k]?.id === itemId) total += this.slots[k].amount;
+    if (total + 0.0001 < amount) return false;
+    for (const k of keys) {
+      const o = this.slots[k];
+      if (!o || o.id !== itemId) continue;
+      if (o.amount <= left + 0.0001) { left -= o.amount; delete this.slots[k]; }
+      else { o.amount = Number((o.amount - left).toFixed(4)); left = 0; }
+      if (left <= 0.0001) break;
+    }
+    return true;
+  }
+
+  getModSlotTotal(itemId) {
+    let total = 0;
+    for (const [k, o] of Object.entries(this.slots)) {
+      if (k.startsWith('mod-') && o?.id === itemId) total += o.amount;
+    }
+    return Number(total.toFixed(4));
+  }
+
+  consumeWithModSlots(itemId, amount) {
+    const invHave = this.getTotalAmount(itemId, true);
+    const modHave = this.getModSlotTotal(itemId);
+    if (invHave + modHave + 0.0001 < amount) return false;
+    const takeInv = Math.min(invHave, amount);
+    if (takeInv > 0.0001) this.consumeAmount(itemId, takeInv, true);
+    const rem = Number((amount - takeInv).toFixed(4));
+    if (rem > 0.0001) this.consumeFromModSlots(itemId, rem);
+    return true;
+  }
+
   refillGasMask(slotId) {
     const obj = this.slots[slotId], def = obj && CATALOG[obj.id];
-    if (!def?.usesFilter || !this.consumeAmount('air_filter', 1, true)) return false;
+    if (!def?.usesFilter) return false;
+    if (!this.consumeFromModSlots('air_filter', 1) && !this.consumeAmount('air_filter', 1, true)) return false;
     obj.filterCharge = 100;
+    return true;
+  }
+
+  refillSuitCoolant(slotId) {
+    const obj = this.slots[slotId], def = obj && CATALOG[obj.id];
+    if (!def?.usesCoolant) return false;
+    if (!this.consumeFromModSlots('coolant', 0.5) && !this.consumeAmount('coolant', 0.5, true)) return false;
+    obj.coolantCharge = 100;
     return true;
   }
 
@@ -388,7 +620,7 @@ export class Inventory {
     let best = null;
     const sids = [];
     for (let i = 1; i <= this.getBeltSlotCount(); i++) sids.push(`belt-${i}`);
-    for (let i = 0; i < this.getGridSlotCount(); i++) sids.push(`grid-${i}`);
+    sids.push(...this.getAllGridSlotIds());
     for (const sid of sids) {
       const obj = this.slots[sid], def = obj && CATALOG[obj.id];
       if (!def?.isTool || (obj.maxDurability && obj.durability <= 0)) continue;
@@ -494,6 +726,8 @@ export class Inventory {
         entry.o2Pct = extraMeta?.o2Pct !== undefined ? Math.max(0, Math.min(100, Number(extraMeta.o2Pct))) : 100;
         entry.hoseDamaged = Boolean(extraMeta?.hoseDamaged);
       }
+      if (extraMeta?.filterLitersLeft !== undefined) entry.filterLitersLeft = extraMeta.filterLitersLeft;
+      else if (def.barrelMod === 'filter') entry.filterLitersLeft = 25;
       return entry;
     };
 
@@ -506,17 +740,23 @@ export class Inventory {
       for (let i = 1; i <= this.getSensorSlotCount(); i++) if (!this.slots[`sensor-${i}`]) { this.slots[`sensor-${i}`] = makeEntry(1); return extraMeta?.autoEquip ? 'equipped' : true; }
     }
 
-    const stackable = this.isStackable(id), beltSlots = this.getBeltSlotCount(), gridSlots = this.getGridSlotCount();
+    const stackable = this.isStackable(id), beltSlots = this.getBeltSlotCount();
+    const catSlots = this.getCategorySlotIds(getItemCategory(id));
+    /* ATOMIC_NONSTACK_ADD_V1 */
     if (!stackable && amount > 1) {
-      let okAll = true;
-      for (let k = 0; k < amount; k++) if (!this.addItem(id, 1, durability, extraMeta)) okAll = false;
-      return okAll;
+      const cnt = Math.floor(amount);
+      let freeSlots = 0;
+      for (const sid of catSlots) if (!this.slots[sid]) freeSlots++;
+      for (let i = 1; i <= beltSlots; i++) if (!this.slots[`belt-${i}`]) freeSlots++;
+      if (freeSlots < cnt) return false;
+      for (let k = 0; k < cnt; k++) this.addItem(id, 1, durability, extraMeta);
+      return true;
     }
 
     let remaining = Number(amount.toFixed(4));
     if (stackable) {
-      for (let i = 0; i < gridSlots && remaining > 0.0001; i++) {
-        const cur = this.slots[`grid-${i}`];
+      for (const sid of catSlots) {
+        const cur = this.slots[sid];
         if (cur?.id === id) {
           mergeStackSpoil(cur, remaining, extraMeta?.spoilPct || 0);
           cur.amount = Number((cur.amount + remaining).toFixed(4));
@@ -535,8 +775,8 @@ export class Inventory {
 
     const preferBelt = Boolean(def.isTool || def.isWeapon || def.isFlashlight || (def.isLiquidContainer && !def.isCookingWare));
     const order = [];
-    if (preferBelt) { for (let i = 1; i <= beltSlots; i++) order.push(`belt-${i}`); for (let i = 0; i < gridSlots; i++) order.push(`grid-${i}`); }
-    else { for (let i = 0; i < gridSlots; i++) order.push(`grid-${i}`); for (let i = 1; i <= beltSlots; i++) order.push(`belt-${i}`); }
+    if (preferBelt) { for (let i = 1; i <= beltSlots; i++) order.push(`belt-${i}`); order.push(...catSlots); }
+    else { order.push(...catSlots); for (let i = 1; i <= beltSlots; i++) order.push(`belt-${i}`); }
 
     for (const sid of order) {
       if (remaining <= 0.0001) break;
@@ -552,7 +792,7 @@ export class Inventory {
   getLiquidBioCapacityKg() {
     let cap = 0;
     for (const [sid, obj] of Object.entries(this.slots)) {
-      if (!obj || !(sid.startsWith('grid-') || sid.startsWith('belt-'))) continue;
+      if (!obj || !(sid.startsWith('grid-') || sid.startsWith('belt-') || sid.startsWith('mod-'))) continue;
       const def = CATALOG[obj.id];
       if (def?.isLiquidBioContainer || def?.isSlimeContainer) cap += (def.containerCapacityKg || def.maxLiters || 2.0) * (obj.amount || 1);
     }
@@ -598,8 +838,9 @@ export class Inventory {
     return { ok: true };
   }
 
-  findFreeInventorySlot() {
-    for (let i = 0; i < this.getGridSlotCount(); i++) if (!this.slots[`grid-${i}`]) return `grid-${i}`;
+  findFreeInventorySlot(itemId = null) {
+    const gridList = itemId ? this.getCategorySlotIds(getItemCategory(itemId)) : this.getAllGridSlotIds();
+    for (const sid of gridList) if (!this.slots[sid]) return sid;
     for (let i = 1; i <= this.getBeltSlotCount(); i++) if (!this.slots[`belt-${i}`]) return `belt-${i}`;
     return null;
   }
@@ -651,7 +892,7 @@ export class Inventory {
       if (def.isLiquidContainer && !def.isSlimeContainer && (obj.waterLiters || 0) > 0.005) { const ml = obj.waterLiters * 1000; totalMl += ml; if (obj.waterType === 'clean') safeMl += ml; }
     };
     for (const [sid, obj] of Object.entries(this.slots)) {
-      if (obj && (sid.startsWith('grid-') || sid.startsWith('belt-'))) scanObj(obj);
+      if (obj && (sid.startsWith('grid-') || sid.startsWith('belt-') || sid.startsWith('mod-freeze-'))) scanObj(obj);
     }
     return { safeKcal: Math.round(safeKcal), totalKcal: Math.round(totalKcal), safeMl: Math.round(safeMl), totalMl: Math.round(totalMl) };
   }
@@ -662,7 +903,7 @@ export class Inventory {
 
     // Собираем ссылки на все носимые слоты (сетка, пояс и содержимое Замораживающих капсул)
     const refs = [];
-    for (const sid of [...Object.keys(this.slots).filter(k => k.startsWith('grid-')), ...Object.keys(this.slots).filter(k => k.startsWith('belt-'))]) {
+    for (const sid of [...Object.keys(this.slots).filter(k => k.startsWith('grid-')), ...Object.keys(this.slots).filter(k => k.startsWith('belt-')), ...Object.keys(this.slots).filter(k => k.startsWith('mod-freeze-'))]) {
       const obj = this.slots[sid];
       if (!obj) continue;
       if (CATALOG[obj.id]?.isFreezeCapsule && obj.capsuleSlots) {
@@ -768,10 +1009,8 @@ export class Inventory {
     return { ok: false, error: 'Нельзя разделить в занятый другим предметом слот!' };
   }
 
-  sortInventory(mode = 'mass') {
-    const sortContainer = (prefix, startIdx, count) => {
-      const items = [];
-      for (let i = 0; i < count; i++) { const sid = `${prefix}-${startIdx + i}`; if (this.slots[sid]) { items.push(this.slots[sid]); delete this.slots[sid]; } }
+  sortInventory() {
+    const sortList = (items) => {
       const merged = [];
       for (const it of items) {
         if (this.isStackable(it.id)) {
@@ -784,14 +1023,29 @@ export class Inventory {
         }
         merged.push({ ...it });
       }
-      merged.sort((a, b) => {
-        if (mode === 'type_mass') { const d = (CATALOG[a.id]?.isResource ? 0 : 1) - (CATALOG[b.id]?.isResource ? 0 : 1); if (d !== 0) return d; }
-        return this.getItemWeight(b) - this.getItemWeight(a);
-      });
-      for (let i = 0; i < merged.length && i < count; i++) this.slots[`${prefix}-${startIdx + i}`] = merged[i];
+      merged.sort((a, b) => this.getItemWeight(b) - this.getItemWeight(a));
+      return merged;
     };
-    sortContainer('grid', 0, this.getGridSlotCount());
-    sortContainer('belt', 1, this.getBeltSlotCount());
+
+    const byCat = { res: [], items: [], equip: [], food: [], seeds: [] };
+    for (const sid of Object.keys(this.slots)) {
+      if (!sid.startsWith('grid-')) continue;
+      const obj = this.slots[sid]; delete this.slots[sid];
+      if (obj) byCat[getItemCategory(obj.id)].push(obj);
+    }
+    for (const c of INV_CATEGORIES) {
+      const sorted = sortList(byCat[c.id]);
+      const targetIds = this.getCategorySlotIds(c.id);
+      for (let i = 0; i < sorted.length && i < targetIds.length; i++) this.slots[targetIds[i]] = sorted[i];
+    }
+
+    const beltItems = [], beltN = this.getBeltSlotCount();
+    for (let i = 1; i <= beltN; i++) {
+      const sid = `belt-${i}`;
+      if (this.slots[sid]) { beltItems.push(this.slots[sid]); delete this.slots[sid]; }
+    }
+    const sortedBelt = sortList(beltItems);
+    for (let i = 0; i < sortedBelt.length && i < beltN; i++) this.slots[`belt-${i + 1}`] = sortedBelt[i];
   }
 
   removeFromSlot(slotId, amount) {
@@ -820,6 +1074,7 @@ export class Inventory {
     if (src.lidBurst) extracted.lidBurst = true;
     if (src.o2Pct !== undefined) extracted.o2Pct = src.o2Pct;
     if (src.hoseDamaged) extracted.hoseDamaged = true;
+    if (src.filterLitersLeft !== undefined) extracted.filterLitersLeft = src.filterLitersLeft;
 
     if (Math.abs(amount - src.amount) < 0.0005) delete this.slots[slotId];
     else src.amount = Number((src.amount - amount).toFixed(4));
@@ -851,7 +1106,7 @@ export class Inventory {
   findAllOxygenTanks() {
     const list = [];
     for (const [sid, obj] of Object.entries(this.slots)) {
-      if (!obj || !(sid.startsWith('grid-') || sid.startsWith('belt-'))) continue;
+      if (!obj || !(sid.startsWith('grid-') || sid.startsWith('belt-') || sid.startsWith('mod-'))) continue;
       const def = CATALOG[obj.id];
       if (!def?.isOxygenTank) continue;
       if (obj.o2Pct === undefined) obj.o2Pct = 100;
@@ -908,13 +1163,13 @@ export class Inventory {
   }
 
   toggleQuickLight() {
+    if (this.slots['mod-headlamp-1'] && CATALOG[this.slots['mod-headlamp-1'].id]?.isHeadlamp) return this.toggleFlashlight('mod-headlamp-1');
     if (this.slots['head'] && CATALOG[this.slots['head'].id]?.isHeadlamp) return this.toggleFlashlight('head');
     for (let i = 1; i <= this.getBeltSlotCount(); i++) {
       const sid = `belt-${i}`;
       if (this.slots[sid] && CATALOG[this.slots[sid].id]?.isFlashlight) return this.toggleFlashlight(sid);
     }
-    for (let i = 0; i < this.getGridSlotCount(); i++) {
-      const sid = `grid-${i}`;
+    for (const sid of this.getAllGridSlotIds()) {
       if (this.slots[sid] && CATALOG[this.slots[sid].id]?.isFlashlight) return this.toggleFlashlight(sid);
     }
     return { ok: false, none: true };
@@ -967,14 +1222,30 @@ export class Inventory {
       }
     }
 
+    const notices = [];
+    const respObj = this.slots['respirator'], respDef = respObj && CATALOG[respObj.id];
+    if (respDef?.usesFilter && (respObj.filterCharge ?? 0) <= 0.1 && this.consumeFromModSlots('air_filter', 1)) {
+      respObj.filterCharge = 100;
+      notices.push(`Автозамена фильтра в «${respDef.name}» из модуля!`);
+    }
+    const outObj = this.slots['outerwear'], outDef = outObj && CATALOG[outObj.id];
+    if (outDef?.usesCoolant && (outObj.coolantCharge ?? 100) <= 0.1 && this.consumeFromModSlots('coolant', 0.5)) {
+      outObj.coolantCharge = 100;
+      notices.push(`Автозаправка хладагентом «${outDef.name}» из модуля!`);
+    }
+
     for (const [sid, obj] of Object.entries(this.slots)) {
-      if (!obj || !(sid.startsWith('belt-') || sid.startsWith('grid-'))) continue;
+      if (!obj || !(sid.startsWith('belt-') || sid.startsWith('grid-') || sid.startsWith('mod-'))) continue;
       const def = CATALOG[obj.id];
       if (!def) continue;
 
       if (def.isFreezeCapsule) {
         if (obj.chargeEu === undefined) obj.chargeEu = def.maxChargeEu || 1800;
         if (obj.coolantCharge === undefined) obj.coolantCharge = 100;
+        if (obj.coolantCharge <= 0.1 && this.consumeFromModSlots('coolant', 0.5)) {
+          obj.coolantCharge = 100;
+          notices.push(`Автозаправка хладагентом «${def.name}» из модуля!`);
+        }
         const hasItems = Object.values(obj.capsuleSlots || {}).some(Boolean);
         if (hasItems && obj.active !== false && obj.chargeEu > 0 && obj.coolantCharge > 0 && gameHours > 0) {
           obj.chargeEu = Math.max(0, Number((obj.chargeEu - (def.drainEuPerHr || 22) * gameHours).toFixed(2)));
@@ -988,17 +1259,17 @@ export class Inventory {
       if (!def.isFlashlight || !obj.active) continue;
       if (obj.chargeEu === undefined) obj.chargeEu = def.maxChargeEu || CONFIG.DEVICE_CHARGE.DEFAULT_CAPACITY_EU;
       if (obj.chargeEu > 0) {
-        flashlightOn = true;
+        if (def.isHeadlamp) headlampOn = true; else flashlightOn = true;
         if (gameHours > 0) {
           obj.chargeEu = Math.max(0, Number((obj.chargeEu - (def.drainEuPerHr || CONFIG.DEVICE_CHARGE.FLASHLIGHT_DRAIN_EU_HR) * gameHours).toFixed(2)));
-          if (obj.chargeEu <= 0) { obj.active = false; flashlightOn = false; depletedNames.push(def.name); }
+          if (obj.chargeEu <= 0) { obj.active = false; if (def.isHeadlamp) headlampOn = false; else flashlightOn = false; depletedNames.push(def.name); }
         }
       } else obj.active = false;
     }
 
     const fLight = flashlightOn ? (CONFIG.LIGHT?.FLASHLIGHT_MAX_LIGHT || 0.55) : 0;
     const hLight = headlampOn ? (CONFIG.LIGHT?.HEADLAMP_MAX_LIGHT || 0.60) : 0;
-    return { flashlightOn, headlampOn, flashlightLight: Math.max(fLight, hLight), depletedNames };
+    return { flashlightOn, headlampOn, flashlightLight: Math.max(fLight, hLight), depletedNames, notices };
   }
 
   updateSpoilage(gameDt, localTemp = 20, envOpts = {}) {
@@ -1007,7 +1278,7 @@ export class Inventory {
     const spoiled = [];
 
     for (const [sid, obj] of Object.entries(this.slots)) {
-      if (!obj || !(sid.startsWith('grid-') || sid.startsWith('belt-'))) continue;
+      if (!obj || !(sid.startsWith('grid-') || sid.startsWith('belt-') || sid.startsWith('mod-freeze-'))) continue;
       const def = CATALOG[obj.id];
       if (!def) continue;
 
@@ -1039,11 +1310,9 @@ export class Inventory {
 
   extractSackContents() {
     if (!this.slots['backpack']) return null;
-    const totalSlots = this.getGridSlotCount();
     const entries = [{ ...this.slots['backpack'] }];
     delete this.slots['backpack'];
-    for (let i = 0; i < totalSlots; i++) {
-      const sid = `grid-${i}`;
+    for (const sid of this.getAllGridSlotIds()) {
       if (this.slots[sid]) {
         entries.push({ ...this.slots[sid] });
         delete this.slots[sid];

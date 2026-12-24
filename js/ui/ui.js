@@ -40,6 +40,8 @@ export class UI {
   get isDebuffAlertOpen() { return this.hud.isDebuffAlertOpen; }
   get isDebuffInfoOpen() { return this.hud.isDebuffInfoOpen; }
   get activeStation() { return this.inv.activeStation; }
+  get activeConveyor() { return this.inv.activeConveyor; }
+  get hasLivePanelOpen() { return Boolean(this.inv.activeStation || this.inv.activeConveyor || this.inv.activeChest); }
   get isDragging() { return this.inv.isDragging; }
 
   addLog(text, type = '') { this.hud.addLog(text, type); }

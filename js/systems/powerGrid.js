@@ -1,6 +1,6 @@
 import { REGISTRY, weightedPick } from '../registry.js';
 import { CONFIG, CATALOG } from '../config.js';
-import { isDomeKind, getDomeTerminalPos, getSocketWorldPos } from '../structures.js';
+import { isDomeKind, getDomeTerminalPos, getSocketWorldPos } from './structures.js';
 
 let cableSeq = 1;
 const parseTailNum = (id) => { const m = /_(\d+)$/.exec(String(id || '')); return m ? Number(m[1]) : 0; };
@@ -132,6 +132,9 @@ export class PowerGrid {
         demand += E.DOME_CLIMATE_BASE_EU * areaScale * Math.abs(dT) * 3.5 * insulMult;
       }
     }
+    for (const d of (dome.doors || [])) {
+      if (d?.airlockBuilt && d.airlockHasAc && d.airlockAcOn !== false) demand += 3.0;
+    }
     return Number(demand.toFixed(1));
   }
 
@@ -149,8 +152,9 @@ export class PowerGrid {
     return missing > 0.01 ? { item, def, cap, missing } : null;
   }
 
+  /* WIRED_CLUSTER_V2 */
   getComputeClusterFor(computerSt, structures, world = null, time = null) {
-    if (!computerSt?.built) return { rawHz: 0, effectiveHz: 0, demandEu: 0, serverCount: 0, nodes: [] };
+    if (!computerSt?.built) return { rawHz: 0, effectiveHz: 0, demandEu: 0, serverCount: 0, capsuleCount: 0, capsules: [], nodes: [] };
     const adj = new Map();
     const link = (a, b) => {
       if (!adj.has(a)) adj.set(a, new Set());
@@ -158,15 +162,19 @@ export class PowerGrid {
       adj.get(a).add(b); adj.get(b).add(a);
     };
     for (const c of this.cables) if (c.built) link(c.fromId, c.toId);
-    for (const s of structures.structures) if (s.built && s.kind === 'dome') for (const sk of (s.sockets || [])) link(s.id, sk.id);
+    for (const s of structures.structures) if (s.built && isDomeKind(s.kind)) for (const sk of (s.sockets || [])) link(s.id, sk.id);
 
-    const visited = new Set([computerSt.id]), queue = [computerSt.id], nodes = [];
+    const visited = new Set([computerSt.id]), queue = [computerSt.id], nodes = [], capsules = [];
     while (queue.length) {
       const cur = queue.shift(), st = structures.findById(cur);
-      if (st?.built && (st.kind === 'research_computer' || st.kind === 'server_rack')) {
-        const localT = structures.getLocalTempAtStructure(st, world, time);
-        const m = structures.getComputeNodeMetrics(st, localT);
-        nodes.push({ st, metrics: m });
+      if (st?.built) {
+        if (st.kind === 'server_rack' || (st.kind === 'research_computer' && (st.cpuCount || 0) > 0)) {
+          const localT = structures.getLocalTempAtStructure(st, world, time);
+          const m = structures.getComputeNodeMetrics(st, localT);
+          nodes.push({ st, metrics: m });
+        } else if (st.kind === 'research_capsule') {
+          capsules.push(st);
+        }
       }
       for (const nb of (adj.get(cur) || [])) if (!visited.has(nb)) { visited.add(nb); queue.push(nb); }
     }
@@ -175,7 +183,7 @@ export class PowerGrid {
       rawHz += n.metrics.rawHz; effectiveHz += n.metrics.effectiveHz; demandEu += n.metrics.demandEu;
       if (n.st.kind === 'server_rack') serverCount++;
     }
-    return { rawHz, effectiveHz, demandEu: Number(demandEu.toFixed(1)), serverCount, nodes };
+    return { rawHz, effectiveHz, demandEu: Number(demandEu.toFixed(1)), serverCount, capsuleCount: capsules.length, capsules, nodes };
   }
 
   update(realDt, gameDt, structures, world, time, ambientTemp) {
@@ -231,12 +239,63 @@ export class PowerGrid {
         s.chargingActive = false;
         if (s.kind === 'solar_panel') { s.currentOutputEu = Number((E.SOLAR_PANEL_MAX_EU * solarFactor).toFixed(1)); solarGen += s.currentOutputEu; }
         else if (s.kind === 'super_solar') { s.currentOutputEu = Number((90 * solarFactor).toFixed(1)); solarGen += s.currentOutputEu; }
+        else if (s.kind === 'wind_turbine') {
+          const smp = world?.getBiomeSampleFast ? world.getBiomeSampleFast(s.x, s.y, time.hourOfDay, s) : { windMult: 1.0, minWindMs: 0 };
+          const effWind = Math.min(26.0, Math.max(time.windSpeedMs || 0, smp.minWindMs || 0) * (smp.windMult ?? 1.0));
+          const wf = Math.max(0, Math.min(1, effWind / (E.WIND_FULL_SPEED_MS || 16.0)));
+          s.currentOutputEu = Number(((E.WIND_TURBINE_MAX_EU || 32) * wf).toFixed(1));
+          solarGen += s.currentOutputEu;
+        }
         else if (isDomeKind(s.kind)) { s.roofSolarEu = (s.roofSolarCount || 0) > 0 ? Number((s.roofSolarCount * E.ROOF_SOLAR_MAX_EU * solarFactor).toFixed(1)) : 0; solarGen += s.roofSolarEu; }
+        else if (s.kind === 'nuclear_plant') {
+          /* GEN_SLOTS_FEED_V1 */
+          structures.syncMachineSlots?.(s);
+          const hasU = (s.enrichedUraniumKg || 0) > 0.001;
+          const hasW = s.waterType === 'clean' && (s.waterLiters || 0) > 0.01;
+          const canRun = Boolean(s.enabled !== false && (this.creativeInfinitePower || (hasU && hasW)));
+          s.running = canRun;
+          s.stopReason = s.enabled === false ? 'Выключена' : !hasU ? 'Нет активного урана' : !hasW ? 'Нет чистой воды (турбина)' : '';
+          if (canRun) {
+            crystalGen += (E.NUCLEAR_OUTPUT_EU || 450);
+            s.reactorTempC = Math.min(320, Number(((s.reactorTempC || 25) + 45 * Math.max(realDt, gameHours)).toFixed(1)));
+            if (!this.creativeInfinitePower) {
+              if (s.slots?.fuel_0?.id === 'enriched_uranium') {
+                s.slots.fuel_0.amount = Math.max(0, Number((s.slots.fuel_0.amount - (E.NUCLEAR_URANIUM_KG_HR || 0.15) * gameHours).toFixed(4)));
+                if (s.slots.fuel_0.amount <= 0.0005) delete s.slots.fuel_0;
+              }
+              structures.syncMachineSlots?.(s);
+              s.waterLiters = Math.max(0, Number(((s.waterLiters || 0) - (E.NUCLEAR_WATER_L_HR || 1.5) * gameHours).toFixed(3)));
+              if (s.waterLiters <= 0.01) { s.waterLiters = 0; s.waterType = 'none'; }
+            }
+          } else {
+            s.reactorTempC = Math.max(25, Number(((s.reactorTempC || 25) - 25 * Math.max(realDt, gameHours)).toFixed(1)));
+          }
+        }
         else if (s.kind === 'crystal_generator') {
+          if (s.enabled !== false && (s.crystalHoursLeft || 0) <= 0.01) {
+            for (const fk of ['fuel_0', 'fuel_1']) {
+              const fo = s.slots?.[fk];
+              if (fo?.id === 'energy_crystal' && fo.amount >= 1) {
+                fo.amount -= 1; if (fo.amount < 1) delete s.slots[fk];
+                s.crystalHoursLeft = Number(((s.crystalHoursLeft || 0) + 12).toFixed(2));
+                break;
+              }
+            }
+          }
           const canRun = Boolean(s.enabled !== false && (s.crystalHoursLeft || 0) > 0.001);
           s.running = canRun;
           if (canRun) { crystalGen += 180; s.crystalHoursLeft = Math.max(0, Number((s.crystalHoursLeft - gameHours).toFixed(3))); if (s.crystalHoursLeft <= 0.001) s.running = false; }
         } else if (s.kind === 'magma_generator') {
+          if (s.enabled !== false && (s.magmaHoursLeft || 0) <= 0.01) {
+            for (const fk of ['fuel_0', 'fuel_1']) {
+              const fo = s.slots?.[fk];
+              if (fo?.id === 'magma_crystal' && fo.amount >= 1) {
+                fo.amount -= 1; if (fo.amount < 1) delete s.slots[fk];
+                s.magmaHoursLeft = Number(((s.magmaHoursLeft || 0) + 24).toFixed(2));
+                break;
+              }
+            }
+          }
           const canRun = Boolean(s.enabled !== false && (s.magmaHoursLeft || 0) > 0.001);
           s.running = canRun;
           if (canRun) { crystalGen += 650; s.magmaHoursLeft = Math.max(0, Number((s.magmaHoursLeft - gameHours).toFixed(3))); if (s.magmaHoursLeft <= 0.001) s.running = false; }
@@ -263,6 +322,7 @@ export class PowerGrid {
         else if (s.kind === 'pumpjack' && s.enabled !== false && (s.oilLiters || 0) < 99.9) demand += E.PUMPJACK_EU || 20;
         else if (s.kind === 'oil_refinery' && s.enabled !== false && s.waterType === 'clean' && (s.oilLiters || 0) > 0.02 && (s.waterLiters || 0) > 0.02) demand += E.OIL_REFINERY_EU || 30;
         else if (s.kind === 'decon_station') demand += 18;
+        else if (s.kind === 'decon_room') demand += (E.DECON_ROOM_EU || 25);
         else if (s.kind === 'oxygen_station' && s.enabled !== false) demand += 18;
         else if (s.kind === 'cryo_pod') demand += s.cryoActive ? 20 : 2;
         else if (s.kind === 'survival_pod' && (s.podEnergyEu || 0) < 2995) demand += 15;
@@ -273,9 +333,17 @@ export class PowerGrid {
         }
         else if (s.kind === 'bio_extractor' && s.enabled !== false) demand += 20;
         else if (s.kind === 'processor_station' && s.enabled !== false) demand += 25;
-        else if (s.kind === 'research_computer' || s.kind === 'server_rack') {
+        else if (s.kind === 'research_computer') {
+          /* MONITOR_DEMAND_V2 */
+          demand += 5;
+          if ((s.cpuCount || 0) > 0 && structures.getComputeNodeMetrics) {
+            const localT = structures.getLocalTempAtStructure ? structures.getLocalTempAtStructure(s, world, time) : ambientTemp;
+            demand += structures.getComputeNodeMetrics(s, localT).demandEu;
+          }
+        }
+        else if (s.kind === 'server_rack') {
           const localT = structures.getLocalTempAtStructure ? structures.getLocalTempAtStructure(s, world, time) : ambientTemp;
-          const m = structures.getComputeNodeMetrics ? structures.getComputeNodeMetrics(s, localT) : { demandEu: 20 };
+          const m = structures.getComputeNodeMetrics ? structures.getComputeNodeMetrics(s, localT) : { demandEu: 2 };
           demand += m.demandEu;
         }
         else if (s.kind === 'hydroponic_box' && s.enabled !== false && s.bioTargetId) demand += 14;
@@ -394,7 +462,7 @@ export class PowerGrid {
         entry.ref.gridStats = stats;
         if (entry.type === 'struct' && (entry.ref.kind === 'auto_drill' || entry.ref.kind === 'deep_drill')) {
           const s = entry.ref, isDeep = s.kind === 'deep_drill';
-          const deepLoot = [{ id: 'iron_ore', weight: 28 }, { id: 'copper_ore', weight: 24 }, { id: 'lead_ore', weight: 16 }, { id: 'coal', weight: 14 }, { id: 'sulfur', weight: 7 }, { id: 'saltpeter', weight: 6 }, { id: 'coolant', weight: 5 }];
+          const deepLoot = [{ id: 'iron_ore', weight: 27 }, { id: 'copper_ore', weight: 23 }, { id: 'lead_ore', weight: 16 }, { id: 'coal', weight: 14 }, { id: 'sulfur', weight: 7 }, { id: 'saltpeter', weight: 6 }, { id: 'coolant', weight: 5 }, { id: 'uranium_ore', weight: 2 }];
           s.working = Boolean(networkPowered && s._wantsWork);
           if (s.working && gameMinutes > 0) {
             s.mineTimerMin = (s.mineTimerMin || 0) + gameMinutes * (isDeep ? 4.0 : 1.0);
@@ -409,9 +477,8 @@ export class PowerGrid {
               if (!picked) break;
               const amt = Number(Math.min(maxCap - (s.hopperKg || 0), minYield + Math.random() * (maxYield - minYield)).toFixed(2));
               if (amt > 0.01) {
-                s.hopper = s.hopper || {};
-                s.hopper[picked.id] = Number(((s.hopper[picked.id] || 0) + amt).toFixed(2));
-                s.hopperKg = Number(Object.values(s.hopper).reduce((a, b) => a + b, 0).toFixed(2));
+                const put = structures.putIntoMachineOutput(s, picked.id, amt, maxCap);
+                if (put <= 0.0005) break;
               }
             }
           }

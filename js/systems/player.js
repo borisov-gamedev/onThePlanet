@@ -180,15 +180,34 @@ export class Player {
   }
 
   computeCarriedRadiation() {
-    let leadShieldPct = 0, totalRad = 0;
-    for (const obj of Object.values(this.inventory.slots)) {
+    let leadShieldPct = 0, leadCapKg = 0;
+    let wornDustRad = 0, fuelRadEntries = [], otherRad = 0;
+    for (const [sid, obj] of Object.entries(this.inventory.slots)) {
       if (!obj) continue;
       const def = CATALOG[obj.id];
-      if (def?.leadShieldPct) leadShieldPct = Math.max(leadShieldPct, def.leadShieldPct);
-      const r = obj.radLevel || def?.radLevel || 0;
-      if (r > 0) totalRad += r * Math.min(5, Math.max(0.25, obj.amount));
+      if (def?.leadShieldPct) {
+        leadShieldPct = Math.max(leadShieldPct, def.leadShieldPct);
+        leadCapKg += (def.leadOreCapacityKg || 20) * (obj.amount || 1);
+      }
+      const r = Math.max(obj.radLevel || 0, def?.radLevel || 0);
+      if (r <= 0) continue;
+      if (this.inventory.isWornSlot?.(sid)) {
+        wornDustRad += r;
+      } else if (def?.isRadioactiveFuel) {
+        fuelRadEntries.push({ kg: obj.amount * (def.weight ?? 1), rate: r });
+      } else {
+        otherRad += r * Math.min(5, Math.max(0.25, obj.amount));
+      }
     }
-    return totalRad * (1 - leadShieldPct / 100);
+    const shieldMul = 1 - leadShieldPct / 100;
+    let remCap = leadCapKg, fuelRad = 0;
+    for (const e of fuelRadEntries) {
+      const shieldedKg = Math.min(remCap, e.kg);
+      const exposedKg = Math.max(0, e.kg - shieldedKg);
+      remCap -= shieldedKg;
+      fuelRad += (shieldedKg * shieldMul + exposedKg) * (e.rate * 0.35);
+    }
+    return wornDustRad + fuelRad + otherRad * shieldMul;
   }
 
   applyMedicine(def) {
@@ -269,7 +288,8 @@ export class Player {
     }
 
     const biomeSample = env.biomeSample || {};
-    const biomeWindMult = biomeSample.windMult ?? 1.0;
+    const polarStormWindExtra = (biomeSample.polarStorm || 0) * 0.85;
+    const biomeWindMult = (biomeSample.windMult ?? 1.0) + polarStormWindExtra;
 
     let windScale = 1.0;
     if (env.inDome) windScale = 0;
@@ -309,6 +329,8 @@ export class Player {
         if (env.constrainMove) { const c = env.constrainMove(this.x, this.y, nextX, nextY); nextX = c.x; nextY = c.y; }
         if (env.constrainWater) { const w = env.constrainWater(this.x, this.y, nextX, nextY); nextX = w.x; nextY = w.y; }
         if (env.constrainMountains) { const m = env.constrainMountains(this.x, this.y, nextX, nextY); nextX = m.x; nextY = m.y; }
+        if (env.constrainCliffs) { const cl = env.constrainCliffs(this.x, this.y, nextX, nextY); nextX = cl.x; nextY = cl.y; }
+        if (env.constrainObjects) { const ob = env.constrainObjects(this.x, this.y, nextX, nextY); nextX = ob.x; nextY = ob.y; }
         if (Math.abs(nextX - (oldX + this.vx * realDt)) > 0.01) this.vx *= 0.2;
         if (Math.abs(nextY - (oldY + this.vy * realDt)) > 0.01) this.vy *= 0.2;
         this.x = nextX; this.y = nextY;
@@ -420,10 +442,11 @@ export class Player {
     if (this.overheating >= 100) { this.hp = 0; this.alive = false; this.deathReason = 'Вы погибли от теплового удара (100% перегрев).'; return; }
 
     // Угрозы среды: пыль/удушье, токсины, кислота, радиация
+    const dh = env.domeHazards || { dust: 0, tox: 0, acid: 0, rad: 0 };
     const inSealedAir = Boolean(env.inDome && (env.airPurified || env.inDome.powered));
-    const effDust = inSealedAir ? 0 : (biomeSample.dustLevel || 0);
-    const effToxAir = inSealedAir ? 0 : (biomeSample.toxLevel || 0);
-    const effAcid = (env.inDome ? 0 : (biomeSample.acidLevel || 0)) + ((!env.inDome && !inPortableShelter && !env.underCanopy && biomeSample.acidRain && rainLvl > 0) ? (rainLvl * 1.5) : 0);
+    const effDust = inSealedAir ? (dh.dust || 0) : (biomeSample.dustLevel || 0);
+    const effToxAir = inSealedAir ? (dh.tox || 0) : (biomeSample.toxLevel || 0);
+    const effAcid = (env.inDome ? (dh.acid || 0) : (biomeSample.acidLevel || 0)) + ((!env.inDome && !inPortableShelter && !env.underCanopy && biomeSample.acidRain && rainLvl > 0) ? (rainLvl * 1.5) : 0);
 
     const respObj = this.inventory.slots['respirator'], respDef = respObj && CATALOG[respObj.id];
     if (respDef?.usesFilter && (respObj.filterCharge ?? 0) > 0 && (effDust > 0 || effToxAir > 0 || effAcid > 0)) {
@@ -504,7 +527,7 @@ export class Player {
     }
 
     const prevRad = this.radiation;
-    const ambientRad = (biomeSample.radLevel || 0) * (env.inDome ? (env.inDome.kind === 'composite_dome' ? 0.05 : 0.30) : 1.0);
+    const ambientRad = (biomeSample.radLevel || 0) * (env.inDome ? (env.inDome.kind === 'composite_dome' ? 0.05 : 0.30) : 1.0) + (env.inDome ? (env.domeHazards?.rad || 0) * 0.65 : 0);
     const carriedRad = this.computeCarriedRadiation();
     this.ambientRadLevel = Number((ambientRad + carriedRad).toFixed(2));
     this.lastEnvState = {
