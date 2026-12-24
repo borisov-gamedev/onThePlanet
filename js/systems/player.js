@@ -163,13 +163,14 @@ export class Player {
   getEffectiveComfortRange() { return this.effectiveComfortRange || this.inventory.getComfortRange(); }
   isTemperatureComfortable() { const { min, max } = this.getEffectiveComfortRange(); return this.bodyTemp >= min && this.bodyTemp <= max; }
 
-  isAtmosphereAnoxic(biomeSample = {}) {
-    const id = biomeSample.biomeId;
-    if (id === 'magma_rifts' || id === 'cryo_crystals' || id === 'north_mountains' || id === 'south_mountains') return true;
-    if ((biomeSample.toxLevel || 0) >= 3.5) return true;
-    if ((biomeSample.acidLevel || 0) >= 3.5) return true;
-    if ((biomeSample.radLevel || 0) >= 8.0) return true;
-    if ((biomeSample.dustLevel || 0) >= 6.0) return true;
+  /* THREE_ANOXIC_ZONES_V7 */
+  isAtmosphereAnoxic(biomeSample = {}, ambientTemp = null) {
+    const temp = (ambientTemp !== null && Number.isFinite(Number(ambientTemp)))
+      ? Number(ambientTemp)
+      : (13.5 + (biomeSample.tempOffset || 0));
+    if (temp > 130) return true;
+    if (temp < -100) return true;
+    if ((biomeSample.level || 0) >= 4 || biomeSample.biomeId === 'snow_peaks') return true;
     return false;
   }
 
@@ -456,7 +457,7 @@ export class Player {
     }
 
     const O2CFG = CONFIG.OXYGEN || { TANK_HOURS_BASE: 6.0, SPRINT_MULT: 2.4, REGEN_BONUS_MULT: 0.8, LEAK_PCT_PER_HR: 55.0 };
-    const anoxic = !inSealedAir && this.isAtmosphereAnoxic(biomeSample);
+    const anoxic = !inSealedAir && this.isAtmosphereAnoxic(biomeSample, baseAirTemp);
     this.inAnoxicZone = anoxic;
     const isHealingPrelim = this.hp < P.MAX_HP && this.hunger > P.MAX_HUNGER * 0.25 && this.thirst > P.MAX_THIRST * 0.25 &&
       this.wakefulness > 15 && this.freezing < 5 && this.overheating < 5 && this.burningTimer <= 0 &&

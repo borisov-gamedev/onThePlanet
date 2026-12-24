@@ -308,13 +308,31 @@ export class EntityManager {
     return null;
   }
 
-  spawnLonersInChunk(cx, cy, biomeId = 'meadow', world = null) {
+  /* ANOXIC_SPAWN_FILTER_V7 */
+  isAnoxicSpot(x, y, world, time = null) {
+    if (!world?.getBiomeSampleAt) return false;
+    const s = world.getBiomeSampleAt(x, y, time?.hourOfDay ?? 12);
+    const t = time ? time.getAmbientTemp(s.tempOffset || 0, s.isExtreme) : (13.5 + (s.tempOffset || 0));
+    return t > 130 || t < -100 || (s.level || 0) >= 4 || s.biomeId === 'snow_peaks';
+  }
+
+  spawnLonersInChunk(cx, cy, biomeId = 'meadow', world = null, time = null) {
     const biome = REGISTRY.get('biomes', biomeId) || REGISTRY.list('biomes')[0];
     if (biome?.isBarrier) return;
     const size = CONFIG.CHUNK_SIZE_M;
+    const chunkAnoxic = this.isAnoxicSpot((cx + 0.5) * size, (cy + 0.5) * size, world, time);
 
-    // Стада животных (2–7 особей одного вида вокруг общего центра стада)
-    const animalTable = (biome?.animalSpawns || []).filter(e => REGISTRY.has('animals', e.typeKey));
+    /* SAFE_SPAWN_200M_V9 */
+    const nearOriginSafe = Math.hypot((cx + 0.5) * size, (cy + 0.5) * size) < 200;
+    // В местах без кислорода животные не спавнятся; у спавна (<200 м) только мирные/пугливые
+    const animalTable = chunkAnoxic
+      ? []
+      : (biome?.animalSpawns || []).filter(e => {
+          const def = REGISTRY.get('animals', e.typeKey);
+          if (!def) return false;
+          if (nearOriginSafe && (def.behavior === 'predator' || def.behavior === 'territorial')) return false;
+          return true;
+        });
     if (animalTable.length > 0 && Math.random() < 0.72) {
       const herdCenter = this.pickDrySpawnPoint(cx, cy, 9, world);
       if (herdCenter) {
@@ -333,7 +351,7 @@ export class EntityManager {
               if (!world || (!world.isPointInAnyPond(tx, ty, 0.25) && !world.isMountainBarrierAt?.(tx, ty, 1.5))) { ax = tx; ay = ty; break; }
             }
             const isRadAnimal = biomeId === 'red_meadow';
-            const aggMut = isRadAnimal && def.behavior !== 'predator' && Math.random() < 0.18;
+            const aggMut = !nearOriginSafe && isRadAnimal && def.behavior !== 'predator' && Math.random() < 0.18;
             const sizeMult = isRadAnimal && aggMut ? randBetween(0.95, 1.40) : randBetween(0.80, 1.25);
             const scale = Number(((def.baseScale || 1.0) * sizeMult).toFixed(2));
             const [aHpM, aDmgM, aSpdM, aCdM] = isRadAnimal ? rollBalancedMultipliers(4) : [1, 1, 1, 1];
@@ -348,6 +366,13 @@ export class EntityManager {
             this.animals.push({
               id: `an_${animalSeq++}`, herdId, typeKey: def.id, name: aggMut ? `${def.name}-мутант` : def.name, icon: def.icon || def.id,
               sizeMult, scale, vx: 0, vy: 0, isRadMutant: isRadAnimal, isAggMutant: aggMut,
+              radBlisters: isRadAnimal ? Array.from({ length: 2 + Math.floor(Math.random() * 4) }, () => ({
+                x: Number(randBetween(9.5, 22.5).toFixed(1)),
+                y: Number(randBetween(11.0, 19.0).toFixed(1)),
+                r: Number(randBetween(0.95, 2.35).toFixed(2)),
+                color: ['#facc15', '#a3e635', '#f97316', '#fde047', '#bef264'][Math.floor(Math.random() * 5)],
+                rim: ['#7f1d1d', '#3f6212', '#7c2d12'][Math.floor(Math.random() * 3)],
+              })) : null,
               behavior: anBehavior, x: ax, y: ay, homeX: herdCenter.x, homeY: herdCenter.y, hp: maxHp, maxHp,
               speedKmh: anSpd,
               damage: anDmg,
@@ -367,7 +392,7 @@ export class EntityManager {
 
     const hiveChance = biome?.hiveChance || 0;
     const centerX = (cx + 0.5) * size, centerY = (cy + 0.5) * size;
-    if (hiveChance > 0 && Math.hypot(centerX, centerY) > 120 && (!world || !world.isMountainBarrierAt?.(centerX, centerY, 5.0)) && Math.random() < hiveChance) {
+    if (hiveChance > 0 && Math.hypot(centerX, centerY) > 215 && (!world || !world.isMountainBarrierAt?.(centerX, centerY, 5.0)) && Math.random() < hiveChance) {
       const groupCount = 2 + Math.floor(Math.random() * 3);
       const bioItemId = BIOME_BIO_TIER[biomeId] || 'bio_common';
       const maxHp = bioItemId === 'bio_exotic' ? 240 : bioItemId === 'bio_rare' ? 175 : 120;
@@ -385,16 +410,25 @@ export class EntityManager {
       if (spawnedAnyHive) return;
     }
 
-    const spawnTable = (biome?.monsterSpawns || []).filter(e => REGISTRY.has('monsters', e.typeKey));
+    /* ANOXIC_BUGS_ONLY_V7 */
+    const rawMobTable = (biome?.monsterSpawns || []).filter(e => REGISTRY.has('monsters', e.typeKey));
+    const allowedBugs = new Set(['beetle', 'desert_beetle', 'spider']);
+    const spawnTable = chunkAnoxic
+      ? (rawMobTable.filter(e => allowedBugs.has(e.typeKey)).length ? rawMobTable.filter(e => allowedBugs.has(e.typeKey)) : [{ typeKey: biomeId === 'magma_rifts' ? 'desert_beetle' : 'beetle', weight: 65 }, { typeKey: 'spider', weight: 35 }])
+      : rawMobTable;
     const skipChance = biomeId === 'red_meadow' ? 0.76 : (biome?.isExtreme ? 0.45 : 0.78);
     if (!spawnTable.length || Math.random() < skipChance) return;
     const countCfg = biome?.monsterChunkCount || { min: 1, max: 2, twoChance: 0.2 };
+    if (Math.hypot(centerX, centerY) < 185) return;
     const count = Math.random() < (countCfg.twoChance ?? 0.2) ? (countCfg.max ?? 2) : (countCfg.min ?? 1);
     for (let i = 0; i < count; i++) {
-      const pt = this.pickDrySpawnPoint(cx, cy, 100, world);
+      const pt = this.pickDrySpawnPoint(cx, cy, 200, world);
       if (!pt) continue;
       const picked = weightedPick(spawnTable);
-      if (picked) this.createMonsterInstance(picked.typeKey, pt.x, pt.y, biomeId, null);
+      if (!picked) continue;
+      const ptAnoxic = chunkAnoxic || this.isAnoxicSpot(pt.x, pt.y, world, time);
+      const tKey = (ptAnoxic && !allowedBugs.has(picked.typeKey)) ? 'beetle' : picked.typeKey;
+      this.createMonsterInstance(tKey, pt.x, pt.y, biomeId, null);
     }
   }
 
@@ -450,7 +484,7 @@ export class EntityManager {
     const picked = weightedPick(table) || { typeKey: 'beetle' };
     for (let k = 0; k < 8; k++) {
       const ang = Math.random() * Math.PI * 2, x = hive.x + Math.cos(ang) * 2.4, y = hive.y + Math.sin(ang) * 2.4;
-      if (!world || (!world.isPointInAnyPond(x, y, 0.2) && !world.isMountainBarrierAt?.(x, y, 1.5))) return this.createMonsterInstance(picked.typeKey, x, y, hive.biomeId, hive.id);
+      if (Math.hypot(x, y) >= 200 && (!world || (!world.isPointInAnyPond(x, y, 0.2) && !world.isMountainBarrierAt?.(x, y, 1.5)))) return this.createMonsterInstance(picked.typeKey, x, y, hive.biomeId, hive.id);
     }
     if (world?.isMountainBarrierAt?.(hive.x, hive.y, 1.0)) return null;
     return this.createMonsterInstance(picked.typeKey, hive.x, hive.y, hive.biomeId, hive.id);

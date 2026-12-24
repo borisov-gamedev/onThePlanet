@@ -1,5 +1,6 @@
 import { REGISTRY } from '../registry.js';
 import { CONFIG } from '../config.js';
+import { perlin2D } from '../systems/world.js';
 import { getIcon } from '../icons/index.js';
 import { WindowManager } from './windowManager.js';
 
@@ -27,6 +28,15 @@ export class MapUI {
     this.mapPanStartX = 0; this.mapPanStartY = 0;
     this._mapMouseDown = false;
     this._resizeRaf = 0;
+    this._panRaf = 0;
+    this._tileRaf = 0;
+    this._mapTiles = new Map();
+    this._mapTileSeed = -1;
+    this._mapTileBlasts = 0;
+    this._mapMaskCanvas = document.createElement('canvas');
+    this._mapDomReady = false;
+    this._lastLegendSig = '';
+    this._lastBiomeHud = '';
 
     this.setupMapEvents();
     this.winCtrl = new WindowManager({
@@ -158,7 +168,11 @@ export class MapUI {
       if (!this._mapMouseDown || !this.isMapOpen) return;
       const dx = e.clientX - this.mapPanStartX, dy = e.clientY - this.mapPanStartY;
       if (Math.hypot(dx, dy) > 4) this.isMapPanning = true;
-      if (this.isMapPanning) { this.mapCamX = this._panOrigCamX - dx / this.mapZoom; this.mapCamY = this._panOrigCamY - dy / this.mapZoom; this.renderMapCanvas(); }
+      if (this.isMapPanning) {
+        this.mapCamX = this._panOrigCamX - dx / this.mapZoom;
+        this.mapCamY = this._panOrigCamY - dy / this.mapZoom;
+        if (!this._panRaf) { this._panRaf = requestAnimationFrame(() => { this._panRaf = 0; if (this.isMapOpen) this.renderMapCanvas(); }); }
+      }
     });
     window.addEventListener('mouseup', e => {
       if (!this._mapMouseDown) return;
@@ -201,6 +215,66 @@ export class MapUI {
     this.renderMapMarkerList();
   }
 
+  /* FAST_TILED_MAP_RENDER_V8 */
+  ensureMapDom(wrap) {
+    if (this._mapDomReady && wrap.querySelector('#map-render-canvas')) return;
+    wrap.innerHTML = `<canvas id="map-render-canvas" style="width:100%;height:100%;display:block;pointer-events:none"></canvas><div id="map-pins-layer"></div><div class="map-biome-hud" id="map-biome-hud"></div><div class="map-biome-legend" id="map-legend-box"></div>`;
+    this._mapDomReady = true;
+    this._lastLegendSig = '';
+    this._lastBiomeHud = '';
+  }
+
+  bakeMapTile(world, lodIdx, mpp, tx, ty) {
+    const RES = 64, tileM = RES * mpp;
+    const c = document.createElement('canvas'); c.width = RES; c.height = RES;
+    const ctx = c.getContext('2d'), img = ctx.createImageData(RES, RES), d = img.data;
+    const baseX = tx * tileM, baseY = ty * tileM;
+    const includeCliffs = lodIdx <= 1;
+    const seen = new Set();
+
+    for (let ly = 0; ly < RES; ly++) {
+      const wy = baseY + (ly + 0.5) * mpp;
+      for (let lx = 0; lx < RES; lx++) {
+        const wx = baseX + (lx + 0.5) * mpp;
+        const bl = world.getMapTerrainSample ? world.getMapTerrainSample(wx, wy, includeCliffs) : world.getBiomeBlendAt(wx, wy, true);
+        seen.add(bl.primaryId);
+        let [r, g, b] = bl.rgb;
+        if (bl.isLavaSea) {
+          if (bl.basinDepthM < 0.75) { r = 54; g = 34; b = 30; }
+          else {
+            const v = perlin2D(wx * 0.055, wy * 0.055, 709) * 0.65 + perlin2D(wx * 0.13, wy * 0.13, 719) * 0.35;
+            if (v > 0.66) { const t = Math.min(1, (v - 0.66) / 0.28); r = 255; g = Math.round(168 + t * 72); b = Math.round(38 + t * 64); }
+            else if (v > 0.38) { const t = (v - 0.38) / 0.28; r = Math.round(206 + t * 49); g = Math.round(58 + t * 110); b = Math.round(14 + t * 24); }
+            else { const t = v / 0.38; r = Math.round(118 + t * 88); g = Math.round(24 + t * 34); b = 14; }
+          }
+        } else if (bl.seaDepthM > 0) {
+          const df = Math.min(1, bl.seaDepthM / 20);
+          if (bl.waterQuality === 'toxic') { r = Math.round(126 * (1 - df) + 59 * df); g = Math.round(48 * (1 - df) + 12 * df); b = Math.round(188 * (1 - df) + 100 * df); }
+          else if (bl.waterQuality === 'acid') { r = Math.round(115 * (1 - df) + 54 * df); g = Math.round(170 * (1 - df) + 83 * df); b = Math.round(32 * (1 - df) + 20 * df); }
+          else if (bl.waterQuality === 'radioactive') { r = Math.round(212 * (1 - df) + 120 * df); g = Math.round(154 * (1 - df) + 53 * df); b = Math.round(24 * (1 - df) + 15 * df); }
+          else if (bl.waterQuality === 'salty') { r = Math.round(22 * (1 - df) + 6 * df); g = Math.round(108 * (1 - df) + 42 * df); b = Math.round(166 * (1 - df) + 86 * df); }
+          else { r = Math.round(52 * (1 - df) + 18 * df); g = Math.round(172 * (1 - df) + 102 * df); b = Math.round(222 * (1 - df) + 148 * df); }
+        } else if (includeCliffs && bl.cliff) {
+          const cl = bl.cliff;
+          if (!cl.isBlasted && (cl.cliffStrength || 0) >= 0.34) {
+            const mapCliffW = Math.max(cl.effHalfW || 0.9, mpp * 1.25);
+            if (cl.distM <= mapCliffW) {
+              const f = 1 - cl.distM / mapCliffW;
+              const shade = 1 - f * Math.min(1, cl.cliffStrength) * 0.28;
+              r = Math.round(r * shade); g = Math.round(g * shade); b = Math.round(b * shade);
+            }
+          } else if (cl.isBlasted && cl.distM <= Math.max(1.6, mpp * 1.1)) {
+            r = Math.min(255, Math.round(r * 0.7 + 45)); g = Math.min(255, Math.round(g * 0.7 + 42)); b = Math.min(255, Math.round(b * 0.7 + 36));
+          }
+        }
+        const idx = (ly * RES + lx) * 4;
+        d[idx] = r; d[idx + 1] = g; d[idx + 2] = b; d[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return { canvas: c, biomes: seen };
+  }
+
   renderMapCanvas() {
     const wrap = $('map-canvas-wrap');
     if (!wrap || !this.currentWorld || !this.currentPlayer) return;
@@ -208,6 +282,17 @@ export class MapUI {
     const z = this.mapZoom, cx = this.mapCamX, cy = this.mapCamY, world = this.currentWorld;
     const toScreen = (wx, wy) => ({ x: W_PX / 2 + (wx - cx) * z, y: H_PX / 2 + (wy - cy) * z });
     const cellM = CONFIG.FOG_CELL_M || 8;
+
+    this.ensureMapDom(wrap);
+    const canvas = $('map-render-canvas'), ctx = canvas.getContext('2d');
+    if (canvas.width !== W_PX || canvas.height !== H_PX) { canvas.width = W_PX; canvas.height = H_PX; }
+
+    const seed = CONFIG.WORLD_SEED || 1337, blasts = world.blastedCliffs?.length || 0;
+    if (this._mapTileSeed !== seed || this._mapTileBlasts !== blasts) {
+      this._mapTiles.clear();
+      this._mapTileSeed = seed;
+      this._mapTileBlasts = blasts;
+    }
 
     const curS = world.getBiomeSampleAt(this.currentPlayer.x, this.currentPlayer.y);
     const hasGeiger = this.currentPlayer.inventory?.hasSensor('geiger');
@@ -219,82 +304,97 @@ export class MapUI {
     if (curS.polarStorm >= 0.35) haz.push('Полярная буря');
     const elevLbl = curS.elevName ? ` • ${curS.elevName}` : '';
     const biomeBadge = `${curS.biome.name}${elevLbl} (${curS.tempOffset >= 0 ? '+' : ''}${curS.tempOffset}°C${haz.length ? ' • ' + haz.join(', ') : ''})`;
+    if (biomeBadge !== this._lastBiomeHud) {
+      this._lastBiomeHud = biomeBadge;
+      const bh = $('map-biome-hud'); if (bh) bh.textContent = biomeBadge;
+    }
 
-    wrap.innerHTML = `<canvas id="map-render-canvas" width="${W_PX}" height="${H_PX}" style="width:100%;height:100%;display:block;pointer-events:none"></canvas><div id="map-pins-layer"></div><div class="map-biome-hud">${biomeBadge}</div><div class="map-biome-legend" id="map-legend-box"></div>`;
-    const canvas = $('map-render-canvas'), ctx = canvas.getContext('2d');
+    // 1. Многоуровневый тайловый кэш (мгновенно на любом радиусе 3–20 км!)
+    const LOD_MPP = [0.5, 2.0, 8.0, 24.0, 64.0];
+    const targetMpp = 1 / Math.max(0.005, z);
+    let lodIdx = LOD_MPP.length - 1;
+    for (let i = 0; i < LOD_MPP.length; i++) if (LOD_MPP[i] >= targetMpp * 0.72) { lodIdx = i; break; }
+    const mpp = LOD_MPP[lodIdx], tileM = 64 * mpp;
+    const wLeft = cx - (W_PX / 2) / z, wTop = cy - (H_PX / 2) / z;
+    const wRight = wLeft + W_PX / z, wBot = wTop + H_PX / z;
+    const minTx = Math.floor(wLeft / tileM), maxTx = Math.floor(wRight / tileM);
+    const minTy = Math.floor(wTop / tileM), maxTy = Math.floor(wBot / tileM);
+
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#0b1110';
+    ctx.fillRect(0, 0, W_PX, H_PX);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
     const seenBiomes = new Set();
+    const missing = [];
+    const t0 = performance.now();
+    const budgetMs = 14.0;
+    const fallbackLod = Math.min(LOD_MPP.length - 1, lodIdx + 1);
+    const fbTileM = 64 * LOD_MPP[fallbackLod];
 
-    // 1. Фон плавных биомов и Моря (буфер шагом 6 px)
-    const STEP = 6, bw = Math.ceil(W_PX / STEP) + 1, bh = Math.ceil(H_PX / STEP) + 1;
-    const buf = document.createElement('canvas'); buf.width = bw; buf.height = bh;
-    const bctx = buf.getContext('2d'), img = bctx.createImageData(bw, bh), d = img.data;
-    const wLeft = cx - (W_PX / 2) / z, wTop = cy - (H_PX / 2) / z, stepM = STEP / z;
-
-    for (let by = 0; by < bh; by++) {
-      const wy = wTop + by * stepM;
-      for (let bx = 0; bx < bw; bx++) {
-        const wx = wLeft + bx * stepM;
-        const idx = (by * bw + bx) * 4;
-        if (world.isFogRevealed && !world.isFogRevealed(wx, wy)) { d[idx] = 11; d[idx + 1] = 17; d[idx + 2] = 16; d[idx + 3] = 255; continue; }
-        /* MAP_CLIFFS_AND_LAVA_V1 */
-        const bl = world.getBiomeBlendAt(wx, wy, true);
-        seenBiomes.add(bl.primaryId);
-        let [r, g, b] = bl.rgb;
-        if (bl.isLavaSea) {
-          const v = 0.5 + 0.5 * Math.sin(wx * 0.18 + Math.cos(wy * 0.16) * 1.5);
-          r = Math.round(212 + v * 43); g = Math.round(62 + v * 120); b = Math.round(12 + v * 36);
-        } else if (bl.seaDepthM > 0) {
-          const df = Math.min(1, bl.seaDepthM / 20);
-          if (bl.waterQuality === 'toxic') { r = Math.round(126 * (1 - df) + 59 * df); g = Math.round(48 * (1 - df) + 12 * df); b = Math.round(188 * (1 - df) + 100 * df); }
-          else if (bl.waterQuality === 'acid') { r = Math.round(115 * (1 - df) + 54 * df); g = Math.round(170 * (1 - df) + 83 * df); b = Math.round(32 * (1 - df) + 20 * df); }
-          else if (bl.waterQuality === 'radioactive') { r = Math.round(212 * (1 - df) + 120 * df); g = Math.round(154 * (1 - df) + 53 * df); b = Math.round(24 * (1 - df) + 15 * df); }
-          else { r = Math.round(24 * (1 - df) + 7 * df); g = Math.round(122 * (1 - df) + 54 * df); b = Math.round(178 * (1 - df) + 98 * df); }
-        } else {
-          /* MAP_TAPERED_CLIFF_V1 */
-          const cl = bl.cliff;
-          if (cl && !cl.isBlasted && (cl.cliffStrength || 0) >= 0.28) {
-            const mapCliffW = Math.max(cl.effHalfW || 0.9, stepM * 1.05);
-            if (cl.distM <= mapCliffW) {
-              const dark = 0.42 + (1 - Math.min(1, cl.cliffStrength)) * 0.28;
-              r = Math.round(r * dark); g = Math.round(g * dark); b = Math.round(b * (dark + 0.02));
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        const key = `${lodIdx}:${tx}:${ty}`;
+        let tile = this._mapTiles.get(key);
+        if (!tile) {
+          if (performance.now() - t0 < budgetMs) {
+            tile = this.bakeMapTile(world, lodIdx, mpp, tx, ty);
+            this._mapTiles.set(key, tile);
+          } else {
+            missing.push({ tx, ty, key });
+            // Если есть более крупный кэшированный тайл — рисуем его временно (мыльно, без чёрных дыр)
+            if (fallbackLod > lodIdx) {
+              const ftx = Math.floor((tx * tileM) / fbTileM), fty = Math.floor((ty * tileM) / fbTileM);
+              const fb = this._mapTiles.get(`${fallbackLod}:${ftx}:${fty}`);
+              if (fb) {
+                const fsx = (fbTileM * ftx - cx) * z + W_PX / 2, fsy = (fbTileM * fty - cy) * z + H_PX / 2;
+                ctx.drawImage(fb.canvas, fsx, fsy, fbTileM * z + 0.6, fbTileM * z + 0.6);
+              }
             }
-          } else if (cl && cl.isBlasted && cl.distM <= Math.max(1.6, stepM * 1.1)) {
-            r = Math.min(255, Math.round(r * 0.7 + 45)); g = Math.min(255, Math.round(g * 0.7 + 42)); b = Math.min(255, Math.round(b * 0.7 + 36));
+            continue;
           }
         }
-        d[idx] = r; d[idx + 1] = g; d[idx + 2] = b; d[idx + 3] = 255;
+        for (const bId of tile.biomes) seenBiomes.add(bId);
+        const sx = (tx * tileM - cx) * z + W_PX / 2, sy = (ty * tileM - cy) * z + H_PX / 2;
+        ctx.drawImage(tile.canvas, sx, sy, tileM * z + 0.6, tileM * z + 0.6);
       }
     }
-    bctx.putImageData(img, 0, 0);
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(buf, 0, 0, bw, bh, 0, 0, bw * STEP, bh * STEP);
 
-    // 2. Озёра (гладкий полигон), нефть и купола
+    if (this._mapTiles.size > 520) {
+      let drop = this._mapTiles.size - 400;
+      for (const k of this._mapTiles.keys()) { this._mapTiles.delete(k); if (--drop <= 0) break; }
+    }
+
+    if (missing.length && !this._tileRaf && this.isMapOpen) {
+      this._tileRaf = requestAnimationFrame(() => { this._tileRaf = 0; if (this.isMapOpen) this.renderMapCanvas(); });
+    }
+
+    // 2. Озёра-узлы (если есть), нефть, разломы (пропускаем мелкие точки при сильном отдалении!) и купола
     const wColors = { dirty: ['#0284c7', '#bae6fd'], salty: ['#0369a1', '#7dd3fc'], toxic: ['#6b21a8', '#d8b4fe'], acid: ['#4d7c0f', '#bef264'], radioactive: ['#b45309', '#fde047'], lava: ['#ea580c', '#fde047'] };
     for (const p of world.ponds) {
       const sc = toScreen(p.x, p.y), rPx = p.radius * z;
       if (sc.x + rPx < 0 || sc.x - rPx > W_PX || sc.y + rPx < 0 || sc.y - rPx > H_PX) continue;
       const [wf, ws] = wColors[p.waterQuality] || wColors.dirty;
-      ctx.beginPath();
-      if (p.polygon?.length >= 3) {
-        const p0 = toScreen(p.x + p.polygon[0].x, p.y + p.polygon[0].y); ctx.moveTo(p0.x, p0.y);
-        for (let i = 1; i < p.polygon.length; i++) { const pt = toScreen(p.x + p.polygon[i].x, p.y + p.polygon[i].y); ctx.lineTo(pt.x, pt.y); }
-        ctx.closePath();
-      } else ctx.arc(sc.x, sc.y, Math.max(1.5, rPx), 0, Math.PI * 2);
+      ctx.beginPath(); ctx.arc(sc.x, sc.y, Math.max(1.5, rPx), 0, Math.PI * 2);
       ctx.fillStyle = wf; ctx.fill(); ctx.lineWidth = z > 2 ? 1.1 : 0.5; ctx.strokeStyle = ws; ctx.stroke();
     }
-    for (const ch of world.chunks.values()) for (const n of ch.nodes) {
-      if (n.kind === 'magma_rift') {
-        const p = toScreen(n.x, n.y);
-        if (p.x < -6 || p.x > W_PX + 6 || p.y < -6 || p.y > H_PX + 6) continue;
-        ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(1.2, 0.95 * z), 0, Math.PI * 2);
-        ctx.fillStyle = '#f97316'; ctx.fill();
-        continue;
+    if (z >= 0.45) {
+      for (const ch of world.chunks.values()) {
+        for (const n of ch.nodes) {
+          if (n.kind === 'magma_rift') {
+            if (n.x < wLeft - 6 || n.x > wRight + 6 || n.y < wTop - 6 || n.y > wBot + 6) continue;
+            const p = toScreen(n.x, n.y);
+            ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(1.2, 0.95 * z), 0, Math.PI * 2);
+            ctx.fillStyle = '#f97316'; ctx.fill();
+          } else if (n.kind === 'oil_pool') {
+            if (n.x < wLeft - 6 || n.x > wRight + 6 || n.y < wTop - 6 || n.y > wBot + 6) continue;
+            const p = toScreen(n.x, n.y);
+            ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(2, 1.3 * z), 0, Math.PI * 2);
+            ctx.fillStyle = '#0f172a'; ctx.fill(); ctx.lineWidth = 0.9; ctx.strokeStyle = '#6366f1'; ctx.stroke();
+          }
+        }
       }
-      if (n.kind !== 'oil_pool') continue;
-      const p = toScreen(n.x, n.y);
-      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(2, 1.3 * z), 0, Math.PI * 2);
-      ctx.fillStyle = '#0f172a'; ctx.fill(); ctx.lineWidth = 0.9; ctx.strokeStyle = '#6366f1'; ctx.stroke();
     }
     for (const s of (this.currentStructures?.structures || [])) {
       if (!s.built || (s.kind !== 'dome' && s.kind !== 'composite_dome')) continue;
@@ -303,12 +403,14 @@ export class MapUI {
       ctx.fillStyle = 'rgba(56,189,248,0.24)'; ctx.fill(); ctx.lineWidth = z > 2 ? 1.4 : 0.8; ctx.strokeStyle = '#7dd3fc'; ctx.stroke();
     }
 
-    // 3. Строгая маска Тумана войны 8×8 м (скрывает невидимые части озёр и Моря!)
-    const mask = document.createElement('canvas'); mask.width = W_PX; mask.height = H_PX;
+    // 3. Строгая переиспользуемая маска Тумана войны
+    const mask = this._mapMaskCanvas;
+    if (mask.width !== W_PX || mask.height !== H_PX) { mask.width = W_PX; mask.height = H_PX; }
     const mctx = mask.getContext('2d');
+    mctx.clearRect(0, 0, W_PX, H_PX);
     mctx.fillStyle = '#ffffff';
-    const minFx = Math.floor(wLeft / cellM) - 1, maxFx = Math.ceil((wLeft + W_PX / z) / cellM) + 1;
-    const minFy = Math.floor(wTop / cellM) - 1, maxFy = Math.ceil((wTop + H_PX / z) / cellM) + 1;
+    const minFx = Math.floor(wLeft / cellM) - 1, maxFx = Math.ceil(wRight / cellM) + 1;
+    const minFy = Math.floor(wTop / cellM) - 1, maxFy = Math.ceil(wBot / cellM) + 1;
     const cellPx = cellM * z;
     for (const c of (world.fogRevealedCircles || [])) {
       const sc = toScreen(c.x, c.y);
@@ -318,7 +420,7 @@ export class MapUI {
       const p0 = toScreen(r.minX, r.minY), p1 = toScreen(r.maxX, r.maxY);
       mctx.fillRect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
     }
-    if (world.fogCells?.size) {
+    if (world.fogCells?.size && z >= 0.08) {
       for (const k of world.fogCells) {
         const sep = k.indexOf(','), fx = Number(k.slice(0, sep)), fy = Number(k.slice(sep + 1));
         if (fx < minFx || fx > maxFx || fy < minFy || fy > maxFy) continue;
@@ -330,7 +432,7 @@ export class MapUI {
     ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = '#0b1110'; ctx.fillRect(0, 0, W_PX, H_PX);
     ctx.globalCompositeOperation = 'source-over';
 
-    // 4. Маршрут, точка метки и стрелка игрока поверх
+    // 4. Маршрут, точка метки и стрелка игрока
     if (this.previewRoute?.length >= 2) {
       ctx.save(); ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.2; ctx.setLineDash([5, 4]);
       ctx.beginPath();
@@ -347,31 +449,36 @@ export class MapUI {
     ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-6, -5); ctx.lineTo(-3, 0); ctx.lineTo(-6, 5); ctx.closePath();
     ctx.fillStyle = '#38bdf8'; ctx.fill(); ctx.lineWidth = 1.2; ctx.strokeStyle = '#ffffff'; ctx.stroke(); ctx.restore();
 
-    const legendEl = $('map-legend-box');
-    if (legendEl) legendEl.innerHTML = [...seenBiomes].map(id => { const b = REGISTRY.get('biomes', id); return b ? `<span class="map-legend-chip"><i style="background:${b.mapColor}"></i>${b.name}</span>` : ''; }).join('');
-    const pinsLayer = $('map-pins-layer');
-
-    const addPin = (x, y, iconKey, title, desc) => {
-      const p = toScreen(x, y);
-      if (p.x < -30 || p.x > W_PX + 30 || p.y < -30 || p.y > H_PX + 30) return;
-      const pin = document.createElement('div');
-      pin.className = 'map-pin'; pin.style.left = `${p.x.toFixed(1)}px`; pin.style.top = `${p.y.toFixed(1)}px`;
-      pin.innerHTML = `<span class="map-pin-ico">${getIcon(iconKey)}</span><span class="map-pin-name">${title}</span>`;
-      const nameEl = pin.querySelector('.map-pin-name'), mData = { title, desc, x, y };
-      nameEl.onmouseenter = (e) => this.showMarkerTooltip(e, mData);
-      nameEl.onmousemove = (e) => this.showMarkerTooltip(e, mData);
-      nameEl.onmouseleave = () => this.hideTooltip();
-      pinsLayer.appendChild(pin);
-    };
-    const deathMarkers = this.currentWorld.mapMarkers.filter(m => m.isDeathMarker);
-    for (const d of this.currentWorld.lootDrops) {
-      if (!d.neverDespawns) continue;
-      if (d.kind === 'death' && deathMarkers.some(m => Math.hypot(m.x - d.x, m.y - d.y) < 3.0)) continue;
-      addPin(d.x, d.y, d.kind === 'death' ? 'skull' : 'basic_sack', d.kind === 'death' ? 'Место гибели' : 'Сброшенный рюкзак', 'Ваши вещи (не исчезают).');
+    const legSig = [...seenBiomes].sort().join('|');
+    if (legSig !== this._lastLegendSig) {
+      this._lastLegendSig = legSig;
+      const legendEl = $('map-legend-box');
+      if (legendEl) legendEl.innerHTML = [...seenBiomes].map(id => { const b = REGISTRY.get('biomes', id); return b ? `<span class="map-legend-chip"><i style="background:${b.mapColor}"></i>${b.name}</span>` : ''; }).join('');
     }
-    for (const m of this.currentWorld.mapMarkers) addPin(m.x, m.y, m.iconKey, m.title, m.desc);
+    const pinsLayer = $('map-pins-layer');
+    if (pinsLayer) {
+      pinsLayer.innerHTML = '';
+      const addPin = (x, y, iconKey, title, desc) => {
+        const p = toScreen(x, y);
+        if (p.x < -30 || p.x > W_PX + 30 || p.y < -30 || p.y > H_PX + 30) return;
+        const pin = document.createElement('div');
+        pin.className = 'map-pin'; pin.style.left = `${p.x.toFixed(1)}px`; pin.style.top = `${p.y.toFixed(1)}px`;
+        pin.innerHTML = `<span class="map-pin-ico">${getIcon(iconKey)}</span><span class="map-pin-name">${title}</span>`;
+        const nameEl = pin.querySelector('.map-pin-name'), mData = { title, desc, x, y };
+        nameEl.onmouseenter = (e) => this.showMarkerTooltip(e, mData);
+        nameEl.onmousemove = (e) => this.showMarkerTooltip(e, mData);
+        nameEl.onmouseleave = () => this.hideTooltip();
+        pinsLayer.appendChild(pin);
+      };
+      const deathMarkers = this.currentWorld.mapMarkers.filter(m => m.isDeathMarker);
+      for (const d of this.currentWorld.lootDrops) {
+        if (!d.neverDespawns) continue;
+        if (d.kind === 'death' && deathMarkers.some(m => Math.hypot(m.x - d.x, m.y - d.y) < 3.0)) continue;
+        addPin(d.x, d.y, d.kind === 'death' ? 'skull' : 'basic_sack', d.kind === 'death' ? 'Место гибели' : 'Сброшенный рюкзак', 'Ваши вещи (не исчезают).');
+      }
+      for (const m of this.currentWorld.mapMarkers) addPin(m.x, m.y, m.iconKey, m.title, m.desc);
+    }
   }
-
   renderMapMarkerList() {
     const box = $('map-marker-list');
     if (!box || !this.currentWorld) return;

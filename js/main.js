@@ -156,7 +156,7 @@ function ensureChunksAndSpawn(syncAll = false) {
       const ch = world.chunks.get(world.chunkKey(cx, cy));
       if (!ch || ch.entitiesSpawned) continue;
       ch.entitiesSpawned = true;
-      entities.spawnLonersInChunk(cx, cy, ch.biomeId, world);
+      entities.spawnLonersInChunk(cx, cy, ch.biomeId, world, time);
       entSpawnedNow++;
       if (!syncAll && entSpawnedNow >= 1) break;
     }

@@ -204,7 +204,7 @@ export function planFastTravel({ player, world, entities, time, marker }) {
       if (hasFilterMask && (sample.dustLevel > 0 || sample.toxLevel > 0 || sample.acidLevel > 0)) {
         filterCostPct += (sample.dustLevel * 1.6 + sample.toxLevel * 1.3 + sample.acidLevel * 1.5) * segH;
       }
-      if (player.isAtmosphereAnoxic && player.isAtmosphereAnoxic(sample)) {
+      if (player.isAtmosphereAnoxic && player.isAtmosphereAnoxic(sample, tC)) {
         const baseHr = o2Tank?.def?.o2HoursBase || CONFIG.OXYGEN?.TANK_HOURS_BASE || 6.0;
         o2CostPct += (100 / baseHr) * 1.15 * segH;
         if (o2Tank?.item?.hoseDamaged) o2CostPct += (CONFIG.OXYGEN?.LEAK_PCT_PER_HR || 55.0) * segH;

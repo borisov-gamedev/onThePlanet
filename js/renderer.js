@@ -39,6 +39,7 @@ export class CssRenderer {
     this._terrOx = 0; this._terrOy = 0;
     this._terrOriginX = 1e9; this._terrOriginY = 1e9; this._terrBufW = 0; this._terrBufH = 0;
     this._terrCacheValid = false; this._lastTerrSeed = -1; this._grainPattern = null;
+    this._terrainTiles = new Map(); this._tileFrameSeq = 0; this._lastTerrBlasts = 0; this._lastTerrPrevX = null; this._lastTerrPrevY = null;
 
     this.lightCanvas = document.createElement('canvas');
     this.lightCanvas.id = 'light-canvas';
@@ -80,10 +81,14 @@ export class CssRenderer {
    */
   invalidateTerrainCache() {
     this._terrCacheValid = false;
+    this._terrainTiles?.clear();
   }
 
   clearWorld() {
     this._terrCacheValid = false;
+    this._terrainTiles?.clear();
+    this._lastTerrPrevX = null;
+    this._lastTerrPrevY = null;
     for (const el of this.domPool.values()) el.remove();
     this.domPool.clear();
     this.entityFacingLeft.clear();
@@ -172,12 +177,47 @@ export class CssRenderer {
     el.style.transform = `translate3d(${ax * PPM}px, ${ay * PPM}px, 0) rotate(${Math.atan2(dy, dx)}rad)`;
   }
 
+  /* STYLIZED_VECTOR_MOTIF_V4 */
   createGrainCanvas() {
-    const c = document.createElement('canvas'); c.width = 132; c.height = 132;
+    const S = 320;
+    const c = document.createElement('canvas'); c.width = S; c.height = S;
     const ctx = c.getContext('2d');
-    const dots = [[14,18,2],[46,24,1.8],[88,16,2.2],[118,44,1.6],[28,62,2.4],[74,56,1.8],[108,82,2.1],[18,104,1.9],[58,96,2.3],[94,116,1.7],[124,118,2]];
-    for (const [x, y, r] of dots) { ctx.fillStyle = 'rgba(0,0,0,0.08)'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
-    for (const [x, y, r] of [[32,38,1.5],[68,14,1.4],[98,54,1.6],[42,114,1.5],[82,84,1.4]]) { ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
+    let seed = 415926;
+    const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+
+    /* DESAT_STYLIZED_TEXTURE_V7 */
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // Лёгкие бесшовные живописные штрихи (имитация матовой стилизованной бумаги/земли без пикселей)
+    for (let i = 0; i < 85; i++) {
+      const x = rnd() * S, y = rnd() * S, len = 10 + rnd() * 20;
+      const ang = (rnd() - 0.5) * 0.7;
+      const cx = x + Math.cos(ang) * len * 0.5, cy = y + Math.sin(ang) * len * 0.5 - 2.5 + rnd() * 5;
+      const ex = x + Math.cos(ang) * len, ey = y + Math.sin(ang) * len;
+      const stroke = rnd() < 0.5 ? 'rgba(245,242,235,0.042)' : 'rgba(20,24,20,0.042)';
+      const lw = 1.1 + rnd() * 1.1;
+      for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+        if (x + ox < -24 || x + ox > S + 24 || y + oy < -24 || y + oy > S + 24) continue;
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = lw;
+        ctx.beginPath(); ctx.moveTo(x + ox, y + oy); ctx.quadraticCurveTo(cx + ox, cy + oy, ex + ox, ey + oy); ctx.stroke();
+      }
+    }
+    // Деликатные плавные V-штрихи травы/микрорельефа и крошечные гладкие камешки
+    for (let i = 0; i < 36; i++) {
+      const x = 10 + rnd() * (S - 20), y = 12 + rnd() * (S - 20), h = 4 + rnd() * 4;
+      ctx.strokeStyle = rnd() < 0.55 ? 'rgba(245,245,240,0.048)' : 'rgba(18,22,18,0.048)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x - 2.4, y - h * 0.65); ctx.quadraticCurveTo(x - 0.9, y - h * 0.15, x, y);
+      ctx.moveTo(x + 2.4, y - h * 0.55); ctx.quadraticCurveTo(x + 0.9, y - h * 0.12, x, y);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 28; i++) {
+      const x = 8 + rnd() * (S - 16), y = 8 + rnd() * (S - 16), rx = 1.5 + rnd() * 2.0, ry = rx * 0.60;
+      ctx.fillStyle = rnd() < 0.5 ? 'rgba(20,22,20,0.045)' : 'rgba(245,244,238,0.038)';
+      ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rnd() * 0.8 - 0.4, 0, Math.PI * 2); ctx.fill();
+    }
     return c;
   }
 
@@ -243,259 +283,260 @@ export class CssRenderer {
     return `<svg viewBox="${-R} ${-R} ${R * 2} ${R * 2}" style="width:100%;height:100%;overflow:visible">${shape}</svg>`;
   }
 
-  renderTerrainCanvas(player, world, camX = null, camY = null) {
-    const viewX = camX !== null ? camX : player.x;
-    const viewY = camY !== null ? camY : player.y;
-    const vw = this.viewport.clientWidth || window.innerWidth, vh = this.viewport.clientHeight || window.innerHeight;
-    if (this.terrainCanvas.width !== vw || this.terrainCanvas.height !== vh) {
-      this.terrainCanvas.width = vw; this.terrainCanvas.height = vh;
-      this._grainPattern = null; this._terrCacheValid = false;
-    }
-
-    const PPM = CONFIG.PIXELS_PER_METER, halfW = vw / 2 / PPM, halfH = vh / 2 / PPM;
-    const visPonds = world.ponds.filter(p => Math.abs(p.x - viewX) <= halfW + p.radius + 3 && Math.abs(p.y - viewY) <= halfH + p.radius + 3);
-    const iceSig = visPonds.map(p => `${p.id}:${Math.round(p.iceThicknessCm || 0)}:${(p.iceHoles || []).length}`).join('|')
-      + '#' + [...(world.seaPonds?.values() || [])].map(s => `${Math.round(s.iceThicknessCm || 0)}:${(s.iceHoles || []).length}`).join('|')
-      + '#' + (world.blastedCliffs?.length || 0);
-
-    const STEP = 4, MARGIN = 22, stepM = STEP / PPM;
-    const worldLeft = viewX - halfW, worldTop = viewY - halfH;
-    const sw = vw / STEP, sh = vh / STEP;
-    const bw = Math.ceil(sw) + MARGIN * 2 + 2;
-    const bh = Math.ceil(sh) + MARGIN * 2 + 2;
-    const seed = CONFIG.WORLD_SEED || 1337;
-    const targetOx = Math.floor(worldLeft / stepM) - MARGIN;
-    const targetOy = Math.floor(worldTop / stepM) - MARGIN;
-
-    const fullReset = !this._terrCacheValid
-      || this._terrBufW !== bw || this._terrBufH !== bh
-      || this._lastTerrW !== vw || this._lastTerrH !== vh
-      || this._lastTerrIceSig !== iceSig
-      || this._lastTerrSeed !== seed;
-
-    const dx = targetOx - this._terrOx;
-    const dy = targetOy - this._terrOy;
-    const needShift = !fullReset && (Math.abs(dx) >= 2 || Math.abs(dy) >= 2);
-
-    if (!fullReset && !needShift && Math.abs(viewX - this._lastTerrX) < 0.01 && Math.abs(viewY - this._lastTerrY) < 0.01) return;
-    this._lastTerrX = viewX; this._lastTerrY = viewY;
-    this._lastTerrW = vw; this._lastTerrH = vh;
-    this._lastTerrIceSig = iceSig; this._lastTerrSeed = seed;
-    const thinMax = CONFIG.WATER?.ICE_THIN_MAX_CM ?? 10;
-    const seaPonds = world.seaPonds;
-
-    if (fullReset || (needShift && (Math.abs(dx) >= bw || Math.abs(dy) >= bh))) {
-      if (this.terrainBuf.width !== bw || this.terrainBuf.height !== bh) {
-        this.terrainBuf.width = bw; this.terrainBuf.height = bh;
-        this.terrainShiftBuf.width = bw; this.terrainShiftBuf.height = bh;
-      }
-      this._terrOx = targetOx; this._terrOy = targetOy;
-      this._terrOriginX = targetOx * stepM; this._terrOriginY = targetOy * stepM;
-      this._terrBufW = bw; this._terrBufH = bh;
-      this.bakeTerrainRect(0, 0, bw, bh, world, seaPonds, thinMax, stepM);
-      this._terrCacheValid = true;
-    } else if (needShift) {
-      // Мгновенный 1:1 сдвиг кэша и отрисовка только узких новых полос (в ~45-110× быстрее!)
-      this.terrainShiftCtx.imageSmoothingEnabled = false;
-      this.terrainBufCtx.imageSmoothingEnabled = false;
-      this.terrainShiftCtx.drawImage(this.terrainBuf, 0, 0);
-      this.terrainBufCtx.drawImage(this.terrainShiftBuf, -dx, -dy);
-      this._terrOx = targetOx; this._terrOy = targetOy;
-      this._terrOriginX = targetOx * stepM; this._terrOriginY = targetOy * stepM;
-
-      if (dx > 0) this.bakeTerrainRect(bw - dx, 0, dx, bh, world, seaPonds, thinMax, stepM);
-      else if (dx < 0) this.bakeTerrainRect(0, 0, -dx, bh, world, seaPonds, thinMax, stepM);
-      const xStart = dx < 0 ? -dx : 0;
-      const xSpan = bw - Math.abs(dx);
-      if (xSpan > 0) {
-        if (dy > 0) this.bakeTerrainRect(xStart, bh - dy, xSpan, dy, world, seaPonds, thinMax, stepM);
-        else if (dy < 0) this.bakeTerrainRect(xStart, 0, xSpan, -dy, world, seaPonds, thinMax, stepM);
-      }
-    }
-
-    const drawSx = (worldLeft - this._terrOriginX) / stepM;
-    const drawSy = (worldTop - this._terrOriginY) / stepM;
-    const ctx = this.terrainCtx;
-    ctx.save();
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(this.terrainBuf, drawSx, drawSy, sw, sh, 0, 0, vw, vh);
-
-    // Мягкий тайлируемый рельеф травы/грунта (кэшированный паттерн)
-    if (!this._grainPattern) this._grainPattern = ctx.createPattern(this.grainCanvas, 'repeat');
-    const pat = this._grainPattern;
-    if (pat) {
-      const ox = ((-viewX * PPM) % 132 + 132) % 132, oy = ((-viewY * PPM) % 132 + 132) % 132;
-      ctx.save(); ctx.translate(ox - 132, oy - 132); ctx.fillStyle = pat; ctx.fillRect(0, 0, vw + 264, vh + 264); ctx.restore();
-    }
-
-    // Гладкие озёра (Catmull-Rom) и лунки во льду
-    ctx.translate(vw / 2 - viewX * PPM, vh / 2 - viewY * PPM);
-    const wColors = {
-      dirty: ['#0c4a6e', '#0369a1', '#38bdf8', '#968362'],
-      salty: ['#082f49', '#0369a1', '#7dd3fc', '#c4b181'],
-      toxic: ['#3b0764', '#6b21a8', '#c084fc', '#5c4e6b'],
-      acid:  ['#365314', '#4d7c0f', '#a3e635', '#687344'],
-      radioactive: ['#78350f', '#b45309', '#facc15', '#8f5926'],
-    };
-
-    for (const p of visPonds) {
-      const poly = p.polygon; if (!poly || poly.length < 3) continue;
-      const iceCm = p.iceThicknessCm || 0, isThick = iceCm > thinMax, isThin = iceCm >= 1 && !isThick;
-      const [c0, c1, c2, bank] = isThick ? ['#e0f2fe', '#bae6fd', '#f0f9ff', '#cbd5e1'] : isThin ? ['#7dd3fc', '#38bdf8', '#bae6fd', '#93c5fd'] : (wColors[p.waterQuality] || wColors.dirty);
-
-      ctx.beginPath();
-      ctx.moveTo((p.x + poly[0].x) * PPM, (p.y + poly[0].y) * PPM);
-      for (let i = 1; i < poly.length; i++) ctx.lineTo((p.x + poly[i].x) * PPM, (p.y + poly[i].y) * PPM);
-      ctx.closePath();
-
-      if (p.waterQuality === 'lava') {
-        ctx.lineJoin = 'round';
-        ctx.lineWidth = 16; ctx.strokeStyle = '#241b1a'; ctx.stroke();
-        ctx.lineWidth = 9;  ctx.strokeStyle = '#624d43'; ctx.stroke();
-        ctx.lineWidth = 3.5; ctx.strokeStyle = '#c2410c'; ctx.stroke();
-        if (!this._lavaPattern) this._lavaPattern = ctx.createPattern(this.lavaCanvas, 'repeat');
-        ctx.save();
-        ctx.clip();
-        if (this._lavaPattern) { ctx.fillStyle = this._lavaPattern; ctx.fillRect((p.x - p.radius - 2) * PPM, (p.y - p.radius - 2) * PPM, (p.radius + 2) * 2 * PPM, (p.radius + 2) * 2 * PPM); }
-        const lg = ctx.createRadialGradient(p.x * PPM, p.y * PPM, p.radius * PPM * 0.15, p.x * PPM, p.y * PPM, p.radius * PPM);
-        lg.addColorStop(0, 'rgba(254, 240, 138, 0.28)'); lg.addColorStop(0.75, 'rgba(249, 115, 22, 0.08)'); lg.addColorStop(1, 'rgba(127, 29, 29, 0.55)');
-        ctx.fillStyle = lg; ctx.fill();
-        ctx.restore();
-      } else {
-        ctx.lineWidth = 10; ctx.strokeStyle = bank; ctx.lineJoin = 'round'; ctx.stroke();
-        const grad = ctx.createRadialGradient(p.x * PPM, p.y * PPM, p.radius * PPM * 0.12, p.x * PPM, p.y * PPM, p.radius * PPM);
-        grad.addColorStop(0, c0); grad.addColorStop(0.65, c1); grad.addColorStop(1, c2);
-        ctx.fillStyle = grad; ctx.fill();
-      }
-
-      for (const h of (p.iceHoles || [])) {
-        ctx.beginPath(); ctx.arc(h.x * PPM, h.y * PPM, 0.34 * PPM, 0, Math.PI * 2);
-        ctx.fillStyle = '#0c4a6e'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#e0f2fe'; ctx.stroke();
-      }
-    }
-
-    for (const sp of (world.seaPonds?.values() || [])) {
-      for (const h of (sp.iceHoles || [])) {
-        ctx.beginPath(); ctx.arc(h.x * PPM, h.y * PPM, 0.36 * PPM, 0, Math.PI * 2);
-        ctx.fillStyle = '#0c4a6e'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#e0f2fe'; ctx.stroke();
-      }
-    }
-    /* NO_BARRIER_WALL_SPIKES_V1 */
-    ctx.restore();
-  }
-
-  /* CLIFF_TERRAIN_BAKE_V2 */
-  bakeTerrainRect(x0, y0, w, h, world, seaPonds, thinMax, stepM) {
-    if (w <= 0 || h <= 0) return;
-    const img = this.terrainBufCtx.createImageData(w, h), d = img.data;
+  /* PROGRESSIVE_LOD_TERRAIN_V8 */
+  bakeTerrainTileCanvas(tx, ty, tileM, res, world, seaPonds, thinMax) {
+    const pad = 1, sz = res + pad * 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = sz; canvas.height = sz;
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(sz, sz), d = img.data;
+    const stepM = tileM / res;
+    const baseX = tx * tileM, baseY = ty * tileM;
     const clamp255 = (v) => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
-    const waterPal = {
-      dirty:       [[44, 156, 206], [12, 74, 110]],
-      salty:       [[46, 166, 216], [10, 64, 114]],
-      toxic:       [[168, 85, 247], [59, 7, 100]],
-      acid:        [[163, 230, 53], [54, 83, 20]],
-      radioactive: [[250, 204, 21], [120, 53, 15]],
+    const sstep = (e0, e1, v) => {
+      if (Math.abs(e1 - e0) < 1e-6) return v >= e1 ? 1 : 0;
+      const raw = (v - e0) / (e1 - e0);
+      const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw;
+      return t * t * (3 - 2 * t);
     };
+    const waterPal = {
+      dirty:       [[62, 174, 218], [26, 118, 168]],
+      salty:       [[38, 134, 188], [14, 72, 124]],
+      toxic:       [[160, 92, 222], [78, 32, 128]],
+      acid:        [[154, 212, 64], [82, 128, 28]],
+      radioactive: [[238, 192, 52], [152, 96, 20]],
+    };
+    const isLow = res <= 20;
 
-    for (let ly = 0; ly < h; ly++) {
-      const wy = this._terrOriginY + (y0 + ly + 0.5) * stepM;
-      for (let lx = 0; lx < w; lx++) {
-        const wx = this._terrOriginX + (x0 + lx + 0.5) * stepM;
-        const bl = world.getBiomeBlendAt(wx, wy, false);
+    for (let ly = 0; ly < sz; ly++) {
+      const wy = baseY + (ly - 0.5) * stepM;
+      for (let lx = 0; lx < sz; lx++) {
+        const wx = baseX + (lx - 0.5) * stepM;
+        const bl = world.getMapTerrainSample ? world.getMapTerrainSample(wx, wy, !isLow) : world.getBiomeBlendAt(wx, wy, false);
         let [r, g, b] = bl.rgb;
+        const elevShade = Math.max(-5, Math.min(12, (bl.h - 0.32) * 11));
+        r += elevShade; g += elevShade; b += elevShade;
 
-        if (bl.isLavaSea) {
-          const a = Math.sin(wx * 0.45 + Math.cos(wy * 0.36) * 1.4);
-          const c2 = Math.cos(wy * 0.45 - Math.sin(wx * 0.36) * 1.3);
-          const v = Math.max(0, Math.min(1, 0.52 + a * c2 * 0.42));
-          if (bl.basinDepthM < 0.70) {
-            const rim = bl.basinDepthM / 0.70;
-            r = 44 + (212 - 44) * rim; g = 28 + (60 - 28) * rim; b = 24 + (12 - 24) * rim;
-          } else if (v > 0.75) {
-            const t = (v - 0.75) / 0.25;
-            r = 255; g = 205 + t * 48; b = 62 + t * 112;
-          } else if (v > 0.40) {
-            const t = (v - 0.40) / 0.35;
-            r = 228 + t * 27; g = 88 + t * 117; b = 12 + t * 50;
-          } else {
-            r = 146 + v * 170; g = 26 + v * 125; b = 8 + v * 10;
-          }
-        } else if (bl.seaDepthM > 0) {
-          const seaProxy = bl.seaUid ? seaPonds?.get(bl.seaUid) : null;
-          const iceCm = seaProxy?.iceThicknessCm || 0;
-          if (iceCm > thinMax) {
-            r = 212; g = 236; b = 248;
-          } else if (iceCm >= 1) {
-            r = 98; g = 188; b = 232;
-          } else {
-            const [shCol, dpCol] = waterPal[bl.waterQuality] || waterPal.dirty;
-            const df = Math.min(1, bl.seaDepthM / 14);
-            r = shCol[0] * (1 - df) + dpCol[0] * df;
-            g = shCol[1] * (1 - df) + dpCol[1] * df;
-            b = shCol[2] * (1 - df) + dpCol[2] * df;
-            const foam = Math.exp(-Math.pow((bl.seaDepthM - 0.28) / 0.42, 2)) * 0.60;
-            r += (234 - r) * foam; g += (248 - g) * foam; b += (255 - b) * foam;
-          }
-        } else {
-          // Мелкозернистая фактура грунта + плавная светотень высоты
-          const n1 = (perlin2D(wx * 0.16, wy * 0.16, 521) - 0.5) * 14;
-          const n2 = (perlin2D(wx * 0.65, wy * 0.65, 577) - 0.5) * 8;
-          const elevLift = Math.max(-6, Math.min(18, (bl.h - 0.35) * 18));
-          r += n1 + n2 + elevLift; g += n1 + n2 + elevLift; b += n1 + n2 + elevLift;
-
-          /* TAPERED_CLIFF_RENDER_V1 */
+        if (!isLow) {
           const cl = bl.cliff;
-          if (cl && cl.nearCliff) {
-            const rockN = perlin2D(wx * 0.55, wy * 0.55, 881);
-            const crackN = perlin2D(wx * 1.45, wy * 1.45, 947);
+          if (bl.h >= 0 && cl && cl.nearCliff) {
             const cStr = cl.cliffStrength ?? 0;
             const hw = cl.effHalfW || 0;
             if (cStr > 0.08 && hw > 0.14 && !cl.isBlasted) {
               const sunDot = (-cl.gx * 0.62 - cl.gy * 0.78) / Math.max(0.001, cl.gMag);
               const isCold = bl.primaryId === 'snow_peaks' || bl.primaryId === 'polar_wasteland' || bl.primaryId === 'permafrost' || bl.primaryId === 'cryo_crystals';
               const isHot = bl.primaryId === 'magma_rifts';
-              const baseRock = isCold ? [94, 118, 138] : isHot ? [64, 44, 42] : [82, 78, 74];
-              const rimRock  = isCold ? [216, 232, 245] : isHot ? [118, 76, 62] : [144, 138, 126];
-              const taperAlpha = Math.min(1, cStr / 0.36);
+              const baseRock = isCold ? [112, 136, 158] : isHot ? [78, 58, 54] : [102, 96, 88];
+              const rimRock  = isCold ? [220, 234, 246] : isHot ? [132, 94, 78] : [156, 148, 134];
+              const taper = Math.min(1, cStr / 0.36);
 
               if (cl.side < 0) {
-                if (cl.distM <= hw) {
-                  const frac = cl.distM / hw;
-                  const shade = 0.74 + sunDot * 0.24 + (rockN - 0.5) * 0.34 + (crackN - 0.5) * 0.16;
-                  let rr = baseRock[0] * shade, rg = baseRock[1] * shade, rb = baseRock[2] * shade;
-                  if (cl.distM < Math.min(0.22, hw * 0.25)) { rr *= 0.50; rg *= 0.50; rb *= 0.50; }
-                  else if (Math.abs(frac - 0.52) < 0.09 && rockN > 0.42) { rr *= 0.78; rg *= 0.78; rb *= 0.78; }
-                  const edgeBlend = frac > 0.80 ? (1 - frac) / 0.20 : 1.0;
-                  const blend = edgeBlend * taperAlpha;
-                  r = r * (1 - blend) + rr * blend;
-                  g = g * (1 - blend) + rg * blend;
-                  b = b * (1 - blend) + rb * blend;
-                } else if (cl.distM <= hw + 1.25 * taperAlpha) {
-                  const sh = (1 - (cl.distM - hw) / Math.max(0.1, 1.25 * taperAlpha)) * 0.32 * taperAlpha;
+                if (cl.distM <= hw + 0.25) {
+                  const f = cl.distM / Math.max(0.15, hw);
+                  const k = sstep(hw + 0.22, Math.max(0, hw - 0.32), cl.distM) * taper;
+                  const band = f < 0.20 ? 0.72 : f < 0.65 ? 0.96 : 1.06;
+                  const shade = (0.86 + sunDot * 0.16) * band;
+                  r = r * (1 - k) + baseRock[0] * shade * k;
+                  g = g * (1 - k) + baseRock[1] * shade * k;
+                  b = b * (1 - k) + baseRock[2] * shade * k;
+                } else if (cl.distM <= hw + 1.35 * taper) {
+                  const sh = sstep(hw + 1.35 * taper, hw + 0.1, cl.distM) * 0.22 * taper;
                   r *= (1 - sh); g *= (1 - sh); b *= (1 - sh);
                 }
               } else {
-                const topW = Math.min(1.0, hw * 0.60);
-                if (cl.distM <= topW) {
-                  const k = (1 - cl.distM / Math.max(0.08, topW)) * 0.78 * taperAlpha;
-                  const hi = 0.96 + sunDot * 0.16 + (rockN - 0.5) * 0.18;
+                const topW = Math.min(1.05, hw * 0.65);
+                if (cl.distM <= topW + 0.22) {
+                  const k = sstep(topW + 0.22, 0.0, cl.distM) * 0.72 * taper;
+                  const hi = 0.98 + sunDot * 0.12;
                   r = r * (1 - k) + rimRock[0] * hi * k;
                   g = g * (1 - k) + rimRock[1] * hi * k;
                   b = b * (1 - k) + rimRock[2] * hi * k;
                 }
               }
-            } else if (cl.isBlasted && cl.distM <= (cl.halfW || 1.5) + 0.4) {
-              const k = (1 - cl.distM / ((cl.halfW || 1.5) + 0.4)) * 0.62;
-              const rub = 96 + (rockN - 0.5) * 52 + (crackN - 0.5) * 24;
-              r = r * (1 - k) + rub * k; g = g * (1 - k) + (rub - 4) * k; b = b * (1 - k) + (rub - 9) * k;
+            } else if (cl.isBlasted && cl.distM <= (cl.halfW || 1.5) + 0.5) {
+              const k = sstep((cl.halfW || 1.5) + 0.5, 0.0, cl.distM) * 0.48;
+              r = r * (1 - k) + 124 * k; g = g * (1 - k) + 118 * k; b = b * (1 - k) + 110 * k;
             }
           }
         }
-        const idx = (ly * w + lx) * 4;
+
+        const waterAlpha = sstep(0.014, -0.008, bl.h);
+        if (waterAlpha > 0.001) {
+          const wq = bl.edgeWaterQuality || bl.waterQuality || 'dirty';
+          let wr, wg, wb;
+          if (bl.isLavaSea || wq === 'lava') {
+            const depthL = Math.max(0, bl.basinDepthM);
+            const rimT = sstep(0.0, 0.85, depthL);
+            const v = perlin2D(wx * 0.16, wy * 0.16, 709) * 0.65 + (isLow ? 0.18 : perlin2D(wx * 0.34, wy * 0.34, 719) * 0.35);
+            let lr, lg, lb;
+            if (v > 0.66) { const t = sstep(0.66, 0.86, v); lr = 252; lg = 188 + t * 52; lb = 58 + t * 72; }
+            else if (v > 0.38) { const t = sstep(0.38, 0.66, v); lr = 224 + t * 28; lg = 86 + t * 102; lb = 18 + t * 40; }
+            else { const t = sstep(0.16, 0.38, v); lr = 162 + t * 62; lg = 42 + t * 44; lb = 18; }
+            wr = 62 + (lr - 62) * rimT; wg = 42 + (lg - 42) * rimT; wb = 36 + (lb - 36) * rimT;
+          } else {
+            const seaProxy = bl.seaUid ? seaPonds?.get(bl.seaUid) : null;
+            const iceCm = seaProxy?.iceThicknessCm || 0;
+            if (iceCm > thinMax) { wr = 216; wg = 236; wb = 248; }
+            else if (iceCm >= 1) { wr = 114; wg = 196; wb = 234; }
+            else {
+              const [shCol, dpCol] = waterPal[wq] || waterPal.dirty;
+              const depthM = Math.max(0, bl.seaDepthM);
+              const df = sstep(0.7, 4.8, depthM);
+              wr = shCol[0] * (1 - df) + dpCol[0] * df;
+              wg = shCol[1] * (1 - df) + dpCol[1] * df;
+              wb = shCol[2] * (1 - df) + dpCol[2] * df;
+              const foam = Math.exp(-Math.pow((depthM - 0.32) / 0.34, 2)) * 0.44;
+              wr += (238 - wr) * foam; wg += (248 - wg) * foam; wb += (255 - wb) * foam;
+            }
+          }
+          r = r * (1 - waterAlpha) + wr * waterAlpha;
+          g = g * (1 - waterAlpha) + wg * waterAlpha;
+          b = b * (1 - waterAlpha) + wb * waterAlpha;
+        }
+        const idx = (ly * sz + lx) * 4;
         d[idx] = clamp255(r); d[idx + 1] = clamp255(g); d[idx + 2] = clamp255(b); d[idx + 3] = 255;
       }
     }
-    this.terrainBufCtx.putImageData(img, x0, y0);
+    ctx.putImageData(img, 0, 0);
+    return canvas;
+  }
+
+  renderTerrainCanvas(player, world, camX = null, camY = null, realDt = 0.016) {
+    const viewX = camX !== null ? camX : player.x;
+    const viewY = camY !== null ? camY : player.y;
+    const vw = this.viewport.clientWidth || window.innerWidth, vh = this.viewport.clientHeight || window.innerHeight;
+    if (this.terrainCanvas.width !== vw || this.terrainCanvas.height !== vh) {
+      this.terrainCanvas.width = vw; this.terrainCanvas.height = vh;
+      this._grainPattern = null;
+    }
+
+    const seed = CONFIG.WORLD_SEED || 1337;
+    const blastsLen = world.blastedCliffs?.length || 0;
+    if (this._lastTerrSeed !== seed || this._lastTerrBlasts !== blastsLen) {
+      this._terrainTiles.clear();
+      this._lastTerrSeed = seed;
+      this._lastTerrBlasts = blastsLen;
+    }
+
+    const PPM = CONFIG.PIXELS_PER_METER, halfW = vw / 2 / PPM, halfH = vh / 2 / PPM;
+    const TILE_M = 8, LOW_RES = 16, HIGH_RES = 64;
+    const thinMax = CONFIG.WATER?.ICE_THIN_MAX_CM ?? 10;
+    const seaPonds = world.seaPonds;
+    const minTx = Math.floor((viewX - halfW) / TILE_M) - 1;
+    const maxTx = Math.floor((viewX + halfW) / TILE_M) + 1;
+    const minTy = Math.floor((viewY - halfH) / TILE_M) - 1;
+    const maxTy = Math.floor((viewY + halfH) / TILE_M) + 1;
+
+    // Оценка скорости камеры (при сверхбыстром движении отдаём приоритет плавному LOW без фризов)
+    const dtSafe = Math.max(0.008, Math.min(0.05, realDt || 0.016));
+    const camSpeedMps = this._lastTerrPrevX !== null
+      ? Math.hypot(viewX - this._lastTerrPrevX, viewY - this._lastTerrPrevY) / dtSafe
+      : 0;
+    this._lastTerrPrevX = viewX; this._lastTerrPrevY = viewY;
+
+    this._tileFrameSeq++;
+    const highQueue = [];
+    const lowBudgetMs = 4.5, highBudgetMs = camSpeedMps > 22 ? 1.8 : 3.6;
+    const tStart = performance.now();
+
+    const ctx = this.terrainCtx;
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        const key = `${tx},${ty}`;
+        let tile = this._terrainTiles.get(key);
+        if (!tile) {
+          tile = { tx, ty, lowCanvas: null, highCanvas: null, highAlpha: 0, iceKey: '', lastUsed: this._tileFrameSeq };
+          this._terrainTiles.set(key, tile);
+        }
+        tile.lastUsed = this._tileFrameSeq;
+
+        // Быстрая проверка, не замёрз ли водоём в этом тайле
+        if (seaPonds?.size) {
+          const cxT = (tx + 0.5) * TILE_M, cyT = (ty + 0.5) * TILE_M;
+          const sp = world.getBiomeSampleAt ? null : null;
+          const iceNow = world.seaPonds.get(world.getMapTerrainSample?.(cxT, cyT, false)?.seaUid)?.iceThicknessCm || 0;
+          const nextIceKey = iceNow > thinMax ? 'T' : iceNow >= 1 ? 't' : '';
+          if (tile.iceKey !== nextIceKey && (tile.iceKey || nextIceKey)) {
+            tile.iceKey = nextIceKey;
+            tile.lowCanvas = null; tile.highCanvas = null; tile.highAlpha = 0;
+          }
+          void sp;
+        }
+
+        if (!tile.lowCanvas && (performance.now() - tStart < lowBudgetMs || !tile.highCanvas)) {
+          tile.lowCanvas = this.bakeTerrainTileCanvas(tx, ty, TILE_M, LOW_RES, world, seaPonds, thinMax);
+        }
+        if (!tile.highCanvas) {
+          const d2 = Math.pow((tx + 0.5) * TILE_M - viewX, 2) + Math.pow((ty + 0.5) * TILE_M - viewY, 2);
+          highQueue.push({ tile, d2 });
+        }
+      }
+    }
+
+    // Догружаем HIGH-тайлы от ближайших к игроку в рамках жёсткого бюджета времени
+    if (highQueue.length) {
+      highQueue.sort((a, b) => a.d2 - b.d2);
+      const tHighStart = performance.now();
+      for (let i = 0; i < highQueue.length; i++) {
+        if (i > 0 && performance.now() - tHighStart >= highBudgetMs) break;
+        const { tile } = highQueue[i];
+        tile.highCanvas = this.bakeTerrainTileCanvas(tile.tx, tile.ty, TILE_M, HIGH_RES, world, seaPonds, thinMax);
+        tile.highAlpha = 0.02;
+        if (performance.now() - tHighStart >= highBudgetMs) break;
+      }
+    }
+
+    // Рисуем тайлы с незаметным плавным переходом из мягкого LOW в чёткий HIGH
+    const wPx = TILE_M * PPM;
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      const sy = vh / 2 + (ty * TILE_M - viewY) * PPM;
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        const sx = vw / 2 + (tx * TILE_M - viewX) * PPM;
+        const tile = this._terrainTiles.get(`${tx},${ty}`);
+        if (!tile) continue;
+        if (tile.highCanvas && tile.highAlpha >= 0.999) {
+          ctx.drawImage(tile.highCanvas, 1, 1, HIGH_RES, HIGH_RES, sx, sy, wPx + 0.75, wPx + 0.75);
+        } else {
+          if (tile.lowCanvas) ctx.drawImage(tile.lowCanvas, 1, 1, LOW_RES, LOW_RES, sx, sy, wPx + 0.75, wPx + 0.75);
+          if (tile.highCanvas) {
+            tile.highAlpha = Math.min(1, tile.highAlpha + dtSafe * 3.4);
+            ctx.globalAlpha = tile.highAlpha;
+            ctx.drawImage(tile.highCanvas, 1, 1, HIGH_RES, HIGH_RES, sx, sy, wPx + 0.75, wPx + 0.75);
+            ctx.globalAlpha = 1;
+          }
+        }
+      }
+    }
+
+    // Ограничение памяти кэша (LRU до 360 тайлов)
+    if (this._terrainTiles.size > 380) {
+      const arr = [...this._terrainTiles.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+      const dropN = arr.length - 300;
+      for (let i = 0; i < dropN; i++) this._terrainTiles.delete(arr[i][0]);
+    }
+
+    // Ненасыщенная стилизованная текстура поверх ВСЕХ поверхностей (без пикселей)
+    if (!this._grainPattern) this._grainPattern = ctx.createPattern(this.grainCanvas, 'repeat');
+    const pat = this._grainPattern;
+    if (pat) {
+      const ox = ((-viewX * PPM) % 320 + 320) % 320, oy = ((-viewY * PPM) % 320 + 320) % 320;
+      ctx.save(); ctx.translate(ox - 320, oy - 320); ctx.fillStyle = pat; ctx.fillRect(0, 0, vw + 640, vh + 640); ctx.restore();
+    }
+
+    // Лунки во льду и старые озёра (если есть)
+    ctx.translate(vw / 2 - viewX * PPM, vh / 2 - viewY * PPM);
+    for (const sp of (world.seaPonds?.values() || [])) {
+      if (!sp.iceHoles?.length) continue;
+      for (const h of sp.iceHoles) {
+        ctx.beginPath(); ctx.arc(h.x * PPM, h.y * PPM, 0.36 * PPM, 0, Math.PI * 2);
+        ctx.fillStyle = '#0c4a6e'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#e0f2fe'; ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
   drawMountainRanges(ctx, player, halfW, halfH, world, PPM) {
     const wTop = player.y - halfH - 5, wBot = player.y + halfH + 5;
@@ -638,9 +679,10 @@ export class CssRenderer {
       for (const n of world.getVisibleNodes(player.x, player.y, hvW, hvH)) {
         if (n.kind === 'magma_rift') cutCircle(n.x, n.y, 4.2 * (n.scale || 1) * flicker, 0.78, 'rgba(255, 115, 30, 0.16)');
       }
-      /* LAVA_SEA_NIGHT_GLOW_V1 */
-      if (player.y > 700) {
-        const gStep = 6.5;
+      /* LAVA_SEA_NIGHT_GLOW_V2 */
+      const pBlGlow = world.getBiomeBlendAt(player.x, player.y, false);
+      if (player.y > 700 || (pBlGlow.magmaCoreFrac || 0) > 0.08) {
+        const gStep = 8.5;
         for (let gy = Math.floor((viewY - hvH) / gStep) * gStep; gy <= viewY + hvH; gy += gStep) {
           for (let gx = Math.floor((viewX - hvW) / gStep) * gStep; gx <= viewX + hvW; gx += gStep) {
             if (world.getBiomeBlendAt(gx, gy, false).isLavaSea) {
@@ -803,7 +845,7 @@ export class CssRenderer {
     this.worldLayer.style.transform = `translate3d(${-camPxX}px, ${-camPxY}px, 0)`;
     this.viewport.classList.toggle('dismantle-mode', Boolean(dismantleMode && !isModalOpen));
 
-    this.renderTerrainCanvas(player, world, camX, camY);
+    this.renderTerrainCanvas(player, world, camX, camY, realDt);
     this.renderLightCanvas({ player, camX, camY, world, structures, skyLightLevel, lightLevel, mountedVehicle });
 
     this.updatePlayerVisual(player, player.x * PPM, player.y * PPM, mountedVehicle);
@@ -928,15 +970,33 @@ export class CssRenderer {
         continue;
       }
       if (n.kind === 'pond') continue;
+      /* RENDER_CRYOFALL_TREES_AND_EXOTIC_V6 */
       if (n.kind === 'thick_tree') {
         syncEl(key, n.x, n.y, () => {
           const el = document.createElement('div'); el.className = 'entity node-thick_tree';
-          const px = (n.canopyRadius || 1.05) * 2 * PPM; el.style.width = `${px}px`; el.style.height = `${px}px`;
-          el.innerHTML = `<div class="tree-trunk" data-entity-type="node" data-entity-id="${n.id}" title="Большое дерево"></div><div class="tree-canopy">${getIcon(n.iconKey || 'thick_tree')}</div>`; return el;
+          const wPx = (n.canopyRadius || 1.05) * 2.15 * PPM, hPx = (n.canopyRadius || 1.05) * 2.55 * PPM;
+          el.style.width = `${Math.round(wPx)}px`; el.style.height = `${Math.round(hPx)}px`;
+          el.innerHTML = `<div class="tree-trunk" data-entity-type="node" data-entity-id="${n.id}" title="${n.name || 'Большое дерево'}"></div><div class="tree-canopy" style="width:100%;height:100%;transform:translateY(-22%)">${getIcon(n.iconKey || 'thick_tree')}</div>`; return el;
         }, (el) => {
           el.classList.toggle('tree-occluding', isTreeOccluding(n.x, n.y, n.canopyRadius || 1.05));
-          const ts = n.treeState || 'alive';
+          const isRad = Boolean(n.isRadFlora || (n.radLevel || 0) >= 0.6);
+          const radHue = isRad ? (-8 - (Math.abs(Math.round(n.x * 5 + n.y * 9)) % 14)) : 0;
+          el.querySelector('.tree-canopy').style.filter = isRad ? `sepia(0.95) hue-rotate(${radHue}deg) saturate(2.15) brightness(0.90)` : '';
+          const ts = `${n.treeState || 'alive'}:${n.iconKey || 'thick_tree'}`;
           if (el.dataset.treeState !== ts) { el.dataset.treeState = ts; el.querySelector('.tree-canopy').innerHTML = getIcon(n.iconKey || 'thick_tree'); }
+        });
+        continue;
+      }
+      if (n.kind === 'tox_plant' || n.kind === 'acid_plant') {
+        syncEl(key, n.x, n.y, () => {
+          const el = document.createElement('div'); el.dataset.entityType = 'node'; el.dataset.entityId = n.id;
+          el.className = `entity node-entity node-${n.kind}`;
+          const sz = Math.round(52 * (n.visualScale || 1));
+          const glow = n.kind === 'tox_plant' ? 'rgba(168,85,247,0.55)' : 'rgba(163,230,53,0.55)';
+          el.style.width = `${sz}px`; el.style.height = `${Math.round(sz * 1.1)}px`;
+          el.style.filter = `drop-shadow(0 0 8px ${glow})`;
+          el.innerHTML = getIcon(n.iconKey || n.kind);
+          return el;
         });
         continue;
       }
@@ -959,16 +1019,23 @@ export class CssRenderer {
         else if (n.iconKey) el.innerHTML = getIcon(n.iconKey);
         return el;
       }, (el) => {
+        /* RAD_AUTUMN_FLORA_FILTER_V7 */
+        const isRadFlora = Boolean(n.isRadFlora || (n.radLevel || 0) >= 0.6);
+        const radF = isRadFlora ? `sepia(0.95) hue-rotate(${-8 - (Math.abs(Math.round(n.x * 7 + n.y * 11)) % 14)}deg) saturate(2.15) brightness(0.90)` : '';
         if (n.kind === 'bush') {
           const isSp = n.isPlanted && n.stage === 'sprout';
           el.classList.toggle('node-sprout', Boolean(isSp)); el.classList.toggle('empty', !isSp && n.harvested);
-          el.style.filter = n.fertilized ? 'drop-shadow(0 0 6px rgba(74, 222, 128, 0.85))' : '';
+          el.style.filter = [radF, n.fertilized ? 'drop-shadow(0 0 6px rgba(74, 222, 128, 0.85))' : ''].filter(Boolean).join(' ');
           const ico = getBushVisualKey(n);
           if (el.dataset.icoState !== ico) { el.dataset.icoState = ico; el.innerHTML = getIcon(ico); }
         } else if (n.kind === 'tree') {
           el.classList.toggle('tree-occluding', isTreeOccluding(n.x, n.y, 0.72));
-          const ts = `${n.treeState || 'alive'}:${n.leafless ? 1 : 0}`;
-          if (el.dataset.treeState !== ts) { el.dataset.treeState = ts; el.innerHTML = getIcon(n.iconKey || 'tree'); el.style.opacity = n.leafless && n.treeState === 'alive' ? '0.72' : ''; }
+          el.style.width = '64px'; el.style.height = '76px';
+          el.style.filter = radF;
+          const ts = `${n.treeState || 'alive'}:${n.leafless ? 1 : 0}:${n.iconKey || 'tree'}`;
+          if (el.dataset.treeState !== ts) { el.dataset.treeState = ts; el.innerHTML = `<div style="width:100%;height:100%;transform:translateY(-20%)">${getIcon(n.iconKey || 'tree')}</div>`; el.style.opacity = n.leafless && n.treeState === 'alive' ? '0.72' : ''; }
+        } else if (n.kind === 'grass' || n.kind === 'dead_tree') {
+          el.style.filter = radF;
         }
       });
     }
@@ -1119,10 +1186,22 @@ export class CssRenderer {
           (el) => { el.style.opacity = Math.max(0.2, Math.min(0.9, pd.lifeSec / Math.max(0.5, pd.maxLifeSec))).toFixed(2); });
       }
     }
+    /* FACTORIO_HIVE_RENDER_V6 */
     for (const h of (entities.hives || [])) {
       if (Math.abs(h.x - player.x) <= half.w + 3 && Math.abs(h.y - player.y) <= half.h + 3) {
-        syncEl(`hive:${h.id}`, h.x, h.y, () => { const el = document.createElement('div'); el.dataset.entityType = 'hive'; el.dataset.entityId = h.id; el.className = 'entity hive-entity'; el.innerHTML = `<div class="hive-core">${getIcon('mk_hazard')}</div>`; return el; },
-          (el) => { if (el.dataset.entityId !== h.id) el.dataset.entityId = h.id; el.classList.toggle('entity-hit-flash', (h.hitFlashTimer || 0) > 0); el.classList.toggle('entity-selected', Boolean(selectedEntityRef && selectedEntityRef.type === 'hive' && selectedEntityRef.id === h.id)); });
+        const hiveIcon = h.bioItemId === 'bio_exotic' ? 'hive_spawner_exotic' : h.bioItemId === 'bio_rare' ? 'hive_spawner_rare' : 'hive_spawner';
+        syncEl(`hive:${h.id}`, h.x, h.y, () => {
+          const el = document.createElement('div'); el.dataset.entityType = 'hive'; el.dataset.entityId = h.id;
+          el.className = 'entity hive-entity';
+          el.style.cssText = 'width:94px;height:78px;background:none;border:none;box-shadow:none;overflow:visible;';
+          el.innerHTML = `<div class="hive-core" style="width:100%;height:100%;background:none;border:none;box-shadow:none;display:flex;align-items:center;justify-content:center">${getIcon(hiveIcon)}</div>`;
+          return el;
+        }, (el) => {
+          if (el.dataset.entityId !== h.id) el.dataset.entityId = h.id;
+          if (el.dataset.hiveIcon !== hiveIcon) { el.dataset.hiveIcon = hiveIcon; el.firstElementChild.innerHTML = getIcon(hiveIcon); }
+          el.classList.toggle('entity-hit-flash', (h.hitFlashTimer || 0) > 0);
+          el.classList.toggle('entity-selected', Boolean(selectedEntityRef && selectedEntityRef.type === 'hive' && selectedEntityRef.id === h.id));
+        });
       }
     }
     for (const c of (entities.corpses || [])) {
@@ -1185,10 +1264,30 @@ export class CssRenderer {
         }, (el) => {
           if (el.dataset.entityId !== a.id) el.dataset.entityId = a.id;
           if (el.dataset.entityType !== 'animal') el.dataset.entityType = 'animal';
+          /* RAD_ANIMAL_BLISTERS_RENDER_V7 */
           if (el.dataset.spriteKey !== spriteKey) {
             el.dataset.spriteKey = spriteKey;
             el.className = `entity animal-entity animal-${a.typeKey}`;
-            el.firstElementChild.innerHTML = getIcon(a.icon || a.typeKey);
+            let blistersSvg = '';
+            if (a.isRadMutant || a.radBlisters?.length) {
+              let list = a.radBlisters;
+              if (!list?.length) {
+                let s = 2166136261;
+                const str = String(a.id || a.typeKey || 'r');
+                for (let ci = 0; ci < str.length; ci++) s = Math.imul(s ^ str.charCodeAt(ci), 16777619) >>> 0;
+                const rr = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+                list = Array.from({ length: 2 + Math.floor(rr() * 4) }, () => ({
+                  x: (9.5 + rr() * 13).toFixed(1),
+                  y: (11 + rr() * 8).toFixed(1),
+                  r: (0.95 + rr() * 1.4).toFixed(2),
+                  color: ['#facc15', '#a3e635', '#f97316', '#fde047', '#bef264'][Math.floor(rr() * 5)],
+                  rim: ['#7f1d1d', '#3f6212', '#7c2d12'][Math.floor(rr() * 3)],
+                }));
+              }
+              blistersSvg = `<svg viewBox="0 0 32 28" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">${list.map(bl => `<circle cx="${bl.x}" cy="${bl.y}" r="${bl.r}" fill="${bl.color}" fill-opacity="0.88" stroke="${bl.rim}" stroke-width="0.65"/><circle cx="${(Number(bl.x) - Number(bl.r) * 0.28).toFixed(1)}" cy="${(Number(bl.y) - Number(bl.r) * 0.28).toFixed(1)}" r="${(Number(bl.r) * 0.35).toFixed(2)}" fill="#fff" fill-opacity="0.7"/>`).join('')}</svg>`;
+            }
+            el.firstElementChild.style.position = 'relative';
+            el.firstElementChild.innerHTML = getIcon(a.icon || a.typeKey) + blistersSvg;
           }
           el.style.width = `${Math.round(42 * aScale)}px`;
           el.style.height = `${Math.round(36 * aScale)}px`;
